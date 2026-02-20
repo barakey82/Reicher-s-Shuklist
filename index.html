@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#2d5a3d" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="שוק ליסט" />
+  <meta name="description" content="רשימת קניות חכמה עם שיתוף לוואטסאפ" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <title>שוק ליסט — רשימת קניות חכמה</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    ::-webkit-scrollbar { display: none; }
+    html, body, #root { height: 100%; }
+    body { font-family: 'Rubik', 'Heebo', sans-serif; background: #faf8f5; overflow-x: hidden; }
+    input::placeholder { color: #bbb; }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateX(-50%) translateY(-10px); }
+      to { opacity: 1; transform: translateX(-50%) translateY(0); }
+    }
+    @keyframes slideUp {
+      from { opacity: 0; transform: translateY(20px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .item-row { animation: slideUp 0.25s ease; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+
+  <script>
+    "use strict";
+    const { useState, useEffect, useRef, useCallback, createElement: h } = React;
+
+    // ═══════════════════════════════════════════
+    // שוק ליסט — ShukList PWA
+    // ═══════════════════════════════════════════
+
+    const CATEGORIES = {
+      fruits:   { name: "פירות וירקות", icon: "🥬", color: "#4a7c59" },
+      dairy:    { name: "מוצרי חלב",   icon: "🧀", color: "#d4a574" },
+      meat:     { name: "בשר ודגים",   icon: "🥩", color: "#c45c4a" },
+      bakery:   { name: "מאפים ולחם",  icon: "🍞", color: "#c49a6c" },
+      pantry:   { name: "מזווה",       icon: "🫙", color: "#8b7355" },
+      frozen:   { name: "קפואים",      icon: "🧊", color: "#6a9fb5" },
+      drinks:   { name: "משקאות",      icon: "🥤", color: "#7b68ae" },
+      cleaning: { name: "ניקיון",      icon: "🧹", color: "#5b8a8a" },
+      toiletries:{ name: "טואלטיקה",    icon: "🧴", color: "#c47ba0" },
+      household: { name: "כלי בית",     icon: "🏠", color: "#7a8b6e" },
+      other:    { name: "אחר",         icon: "📦", color: "#888" },
+    };
+
+    const PRESET_ITEMS = {
+      fruits: ["עגבניות","מלפפונים","בצל","תפוחי אדמה","גזר","לימון","בננות","תפוחים","אבוקדו","פלפל","חסה","פטרוזיליה","כוסברה","שום","תפוז","אשכולית","ברוקולי","כרובית","קישוא","חציל"],
+      dairy: ["חלב","ביצים","גבינה צהובה","קוטג׳","שמנת","יוגורט","חמאה","גבינה בולגרית","לבן","שוקו"],
+      meat: ["חזה עוף","כרעיים","בשר טחון","סלמון","נקניקיות","שניצל","קבב","המבורגר"],
+      bakery: ["לחם","פיתות","חלה","לחמניות","קרואסון","טורטיה"],
+      pantry: ["אורז","פסטה","שמן זית","רסק עגבניות","טונה","חומוס","טחינה","סוכר","קמח","מלח","פלפל שחור","סויה","חומץ","קטשופ","מיונז","חרדל"],
+      frozen: ["שעועית ירוקה","תירס","פיצה","בורקס","גלידה","צ׳יפס"],
+      drinks: ["מים מינרליים","קולה","מיץ תפוזים","בירה","יין","קפה","תה","סודה"],
+      cleaning: ["סבון כלים","אקונומיקה","נייר טואלט","מגבונים","שקיות אשפה","כביסה","מרכך"],
+      toiletries: ["שמפו","מרכך שיער","סבון גוף","משחת שיניים","מברשת שיניים","דאודורנט","קרם לחות","קרם שמש","גילוח","מגבונים לחים"],
+      household: ["נורות","סוללות","סרט הדבקה","מפתח אלן","שקיות ואקום","סכיני חד פעמי","כוסות חד פעמי","צלחות חד פעמי","נייר כסף","ניילון נצמד"],
+      other: ["נרות","מפיות","רדיד אלומיניום","שקיות כריכים"],
+    };
+
+    // ── localStorage helpers ──
+    function load(key, fallback) {
+      try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
+      catch { return fallback; }
+    }
+    function save(key, data) {
+      try { localStorage.setItem(key, JSON.stringify(data)); } catch(e) { console.error(e); }
+    }
+
+    // ── CheckIcon ──
+    function CheckIcon({ checked }) {
+      return h("div", {
+        style: {
+          width: 26, height: 26, borderRadius: 8,
+          border: checked ? "none" : "2px solid #ccc",
+          background: checked ? "linear-gradient(135deg, #4a7c59, #6aaa78)" : "transparent",
+          display: "flex", alignItems: "center", justifyContent: "center",
+          transition: "all 0.25s ease", flexShrink: 0,
+        }
+      }, checked ? h("svg", { width: 14, height: 14, viewBox: "0 0 14 14", fill: "none" },
+        h("path", { d: "M2 7.5L5.5 11L12 3", stroke: "white", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round" })
+      ) : null);
+    }
+
+    // ── CategoryBadge ──
+    function CategoryBadge({ catKey, small }) {
+      const cat = CATEGORIES[catKey] || CATEGORIES.other;
+      return h("span", {
+        style: {
+          display: "inline-flex", alignItems: "center", gap: 4,
+          padding: small ? "2px 8px" : "4px 10px", borderRadius: 20,
+          background: cat.color + "18", color: cat.color,
+          fontSize: small ? 11 : 12, fontWeight: 600, whiteSpace: "nowrap",
+        }
+      }, h("span", null, cat.icon), h("span", null, cat.name));
+    }
+
+    // ═══ MAIN APP ═══
+    function ShukList() {
+      const [items, setItems] = useState(() => load("shuklist-items", []));
+      const [history, setHistory] = useState(() => load("shuklist-history", {}));
+      const [inputText, setInputText] = useState("");
+      const [selectedCategory, setSelectedCategory] = useState(null);
+      const [showSuggestions, setShowSuggestions] = useState(false);
+      const [showCategoryPicker, setShowCategoryPicker] = useState(false);
+      const [editingPrice, setEditingPrice] = useState(null);
+      const [priceInput, setPriceInput] = useState("");
+      const [toast, setToast] = useState(null);
+      const [filterCategory, setFilterCategory] = useState(null);
+      const [installPrompt, setInstallPrompt] = useState(null);
+      const inputRef = useRef(null);
+
+      // Save on change
+      useEffect(() => { save("shuklist-items", items); }, [items]);
+      useEffect(() => { save("shuklist-history", history); }, [history]);
+
+      // Capture install prompt
+      useEffect(() => {
+        const handler = (e) => { e.preventDefault(); setInstallPrompt(e); };
+        window.addEventListener("beforeinstallprompt", handler);
+        return () => window.removeEventListener("beforeinstallprompt", handler);
+      }, []);
+
+      const showToast = useCallback((msg) => {
+        setToast(msg);
+        setTimeout(() => setToast(null), 2000);
+      }, []);
+
+      // ── Smart suggestions ──
+      const getSuggestions = useCallback(() => {
+        const existingNames = new Set(items.map(i => i.name));
+        const query = inputText.trim();
+        let allItems = [];
+
+        Object.entries(history)
+          .sort((a, b) => b[1].count - a[1].count)
+          .forEach(([name, data]) => {
+            if (!existingNames.has(name))
+              allItems.push({ name, category: data.category, count: data.count, price: data.price });
+          });
+
+        Object.entries(PRESET_ITEMS).forEach(([cat, names]) => {
+          names.forEach(name => {
+            if (!existingNames.has(name) && !allItems.find(i => i.name === name))
+              allItems.push({ name, category: cat, count: 0 });
+          });
+        });
+
+        if (query) allItems = allItems.filter(i => i.name.includes(query));
+        if (selectedCategory) allItems = allItems.filter(i => i.category === selectedCategory);
+        allItems.sort((a, b) => b.count - a.count);
+        return allItems.slice(0, 20);
+      }, [inputText, items, history, selectedCategory]);
+
+      // ── Actions ──
+      const addItem = useCallback((name, category, price) => {
+        const trimmed = name.trim();
+        if (!trimmed) return;
+        if (items.find(i => i.name === trimmed)) { showToast("הפריט כבר ברשימה ✓"); return; }
+
+        category = category || "other";
+        const newItem = {
+          id: Date.now() + Math.random(), name: trimmed, category,
+          checked: false, price: price || history[trimmed]?.price || null, addedAt: Date.now(),
+        };
+        setItems(prev => [newItem, ...prev]);
+        setHistory(prev => ({
+          ...prev,
+          [trimmed]: {
+            category, count: (prev[trimmed]?.count || 0) + 1,
+            price: price || prev[trimmed]?.price || null, lastUsed: Date.now(),
+          }
+        }));
+        setInputText("");
+        showToast(trimmed + " נוסף ✓");
+      }, [items, history, showToast]);
+
+      const toggleItem = useCallback((id) => {
+        setItems(prev => prev.map(i => i.id === id ? { ...i, checked: !i.checked } : i));
+      }, []);
+
+      const removeItem = useCallback((id) => {
+        setItems(prev => prev.filter(i => i.id !== id));
+      }, []);
+
+      const removeChecked = useCallback(() => {
+        setItems(prev => prev.filter(i => !i.checked));
+        showToast("פריטים מסומנים נמחקו");
+      }, [showToast]);
+
+      const updatePrice = useCallback((id, price) => {
+        const numPrice = parseFloat(price);
+        if (isNaN(numPrice)) { setEditingPrice(null); return; }
+        setItems(prev => prev.map(i => {
+          if (i.id === id) {
+            setHistory(hh => ({ ...hh, [i.name]: { ...hh[i.name], price: numPrice } }));
+            return { ...i, price: numPrice };
+          }
+          return i;
+        }));
+        setEditingPrice(null);
+        setPriceInput("");
+      }, []);
+
+      // ── WhatsApp ──
+      const shareToWhatsApp = useCallback(() => {
+        if (items.length === 0) { showToast("הרשימה ריקה"); return; }
+        const unchecked = items.filter(i => !i.checked);
+        const checked = items.filter(i => i.checked);
+
+        let text = "🛒 *רשימת קניות*\n";
+        text += "📅 " + new Date().toLocaleDateString("he-IL") + "\n\n";
+
+        const grouped = {};
+        unchecked.forEach(item => {
+          if (!grouped[item.category]) grouped[item.category] = [];
+          grouped[item.category].push(item);
+        });
+
+        Object.entries(grouped).forEach(([catKey, catItems]) => {
+          const cat = CATEGORIES[catKey] || CATEGORIES.other;
+          text += cat.icon + " *" + cat.name + "*\n";
+          catItems.forEach(item => {
+            text += "▫️ " + item.name;
+            if (item.price) text += " (₪" + item.price + ")";
+            text += "\n";
+          });
+          text += "\n";
+        });
+
+        if (checked.length > 0) {
+          text += "✅ *כבר נקנה (" + checked.length + ")*\n";
+          checked.forEach(item => { text += "  ✓ " + item.name + "\n"; });
+        }
+
+        const totalPrice = items.filter(i => i.price && !i.checked).reduce((sum, i) => sum + i.price, 0);
+        if (totalPrice > 0) text += "\n💰 *סה״כ משוער: ₪" + totalPrice.toFixed(0) + "*";
+
+        window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank");
+        showToast("נשלח לוואטסאפ ✓");
+      }, [items, showToast]);
+
+      // ── Derived ──
+      const uncheckedItems = items.filter(i => !i.checked);
+      const checkedItems = items.filter(i => i.checked);
+      const totalEstimate = items.filter(i => i.price && !i.checked).reduce((sum, i) => sum + i.price, 0);
+      const filteredUnchecked = filterCategory ? uncheckedItems.filter(i => i.category === filterCategory) : uncheckedItems;
+      const filteredChecked = filterCategory ? checkedItems.filter(i => i.category === filterCategory) : checkedItems;
+      const activeCategories = [...new Set(items.map(i => i.category))];
+
+      // ═══ RENDER ═══
+      return h("div", {
+        style: {
+          direction: "rtl", fontFamily: "'Rubik', 'Heebo', sans-serif",
+          background: "#faf8f5", minHeight: "100vh", maxWidth: 480,
+          margin: "0 auto", position: "relative",
+        }
+      },
+        // ── Header ──
+        h("div", {
+          style: {
+            background: "linear-gradient(135deg, #2d5a3d 0%, #4a7c59 50%, #3d6b4a 100%)",
+            padding: "20px 20px 24px", color: "white", position: "relative", overflow: "hidden",
+          }
+        },
+          h("div", { style: { position: "absolute", top: -30, left: -30, width: 100, height: 100, borderRadius: "50%", background: "rgba(255,255,255,0.05)" } }),
+          h("div", { style: { position: "absolute", bottom: -20, right: -20, width: 80, height: 80, borderRadius: "50%", background: "rgba(255,255,255,0.05)" } }),
+          h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", position: "relative" } },
+            h("div", null,
+              h("h1", { style: { margin: 0, fontSize: 26, fontWeight: 700, letterSpacing: -0.5 } }, "🛒 שוק ליסט"),
+              h("p", { style: { margin: "4px 0 0", fontSize: 13, opacity: 0.8, fontWeight: 300 } },
+                items.length === 0 ? "הרשימה ריקה" :
+                  uncheckedItems.length + " פריטים" + (checkedItems.length > 0 ? " · " + checkedItems.length + " נקנו" : "")
+              )
+            ),
+            totalEstimate > 0 ? h("div", {
+              style: { background: "rgba(255,255,255,0.15)", backdropFilter: "blur(10px)", borderRadius: 14, padding: "8px 14px", textAlign: "center" }
+            },
+              h("div", { style: { fontSize: 11, opacity: 0.8 } }, "סה״כ משוער"),
+              h("div", { style: { fontSize: 20, fontWeight: 700 } }, "₪" + totalEstimate.toFixed(0))
+            ) : null
+          ),
+          // Install button
+          installPrompt ? h("button", {
+            onClick: () => { installPrompt.prompt(); setInstallPrompt(null); },
+            style: {
+              marginTop: 12, padding: "6px 16px", borderRadius: 20, border: "1px solid rgba(255,255,255,0.3)",
+              background: "rgba(255,255,255,0.15)", color: "white", fontSize: 12, fontWeight: 500,
+              cursor: "pointer", fontFamily: "inherit",
+            }
+          }, "📲 התקן על המכשיר") : null,
+          // Category filter pills
+          activeCategories.length > 1 ? h("div", {
+            style: { display: "flex", gap: 6, marginTop: 14, overflowX: "auto", paddingBottom: 2, scrollbarWidth: "none" }
+          },
+            h("button", {
+              onClick: () => setFilterCategory(null),
+              style: {
+                padding: "4px 12px", borderRadius: 20, border: "none",
+                background: !filterCategory ? "rgba(255,255,255,0.25)" : "rgba(255,255,255,0.1)",
+                color: "white", fontSize: 12, fontWeight: 500, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit",
+              }
+            }, "הכל"),
+            ...activeCategories.map(cat =>
+              h("button", {
+                key: cat,
+                onClick: () => setFilterCategory(filterCategory === cat ? null : cat),
+                style: {
+                  padding: "4px 12px", borderRadius: 20, border: "none",
+                  background: filterCategory === cat ? "rgba(255,255,255,0.25)" : "rgba(255,255,255,0.1)",
+                  color: "white", fontSize: 12, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit",
+                }
+              }, (CATEGORIES[cat]?.icon || "") + " " + (CATEGORIES[cat]?.name || ""))
+            )
+          ) : null
+        ),
+
+        // ── Input bar ──
+        h("div", {
+          style: { padding: "12px 16px", background: "white", borderBottom: "1px solid #eee", position: "sticky", top: 0, zIndex: 10 }
+        },
+          h("div", { style: { display: "flex", gap: 8, alignItems: "center" } },
+            h("div", { style: { flex: 1, position: "relative" } },
+              h("input", {
+                ref: inputRef,
+                value: inputText,
+                onChange: e => { setInputText(e.target.value); setShowSuggestions(true); },
+                onFocus: e => { setShowSuggestions(true); e.target.style.borderColor = "#4a7c59"; },
+                onBlur: e => { e.target.style.borderColor = "#e8e4df"; setTimeout(() => setShowSuggestions(false), 200); },
+                onKeyDown: e => {
+                  if (e.key === "Enter" && inputText.trim()) {
+                    addItem(inputText, selectedCategory || "other");
+                    setShowSuggestions(false);
+                  }
+                },
+                placeholder: "הוסף פריט...",
+                style: {
+                  width: "100%", padding: "10px 14px", borderRadius: 12,
+                  border: "2px solid #e8e4df", fontSize: 15, fontFamily: "inherit",
+                  outline: "none", transition: "border 0.2s", background: "#faf8f5",
+                  boxSizing: "border-box",
+                }
+              })
+            ),
+            h("button", {
+              onClick: () => setShowCategoryPicker(!showCategoryPicker),
+              style: {
+                width: 42, height: 42, borderRadius: 12, border: "2px solid #e8e4df",
+                background: selectedCategory ? CATEGORIES[selectedCategory].color + "15" : "#faf8f5",
+                fontSize: 18, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
+              }
+            }, selectedCategory ? CATEGORIES[selectedCategory].icon : "📂"),
+            h("button", {
+              onClick: () => { if (inputText.trim()) addItem(inputText, selectedCategory || "other"); },
+              style: {
+                width: 42, height: 42, borderRadius: 12, border: "none",
+                background: inputText.trim() ? "linear-gradient(135deg, #4a7c59, #6aaa78)" : "#ddd",
+                color: "white", fontSize: 22, cursor: inputText.trim() ? "pointer" : "default",
+                display: "flex", alignItems: "center", justifyContent: "center",
+                transition: "all 0.2s", flexShrink: 0,
+              }
+            }, "+")
+          ),
+
+          // Category picker
+          showCategoryPicker ? h("div", {
+            style: { display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10, padding: 10, background: "#faf8f5", borderRadius: 12 }
+          },
+            ...Object.entries(CATEGORIES).map(([key, cat]) =>
+              h("button", {
+                key,
+                onClick: () => { setSelectedCategory(selectedCategory === key ? null : key); setShowCategoryPicker(false); },
+                style: {
+                  padding: "6px 12px", borderRadius: 20, border: "none",
+                  background: selectedCategory === key ? cat.color + "25" : "white",
+                  color: selectedCategory === key ? cat.color : "#666",
+                  fontSize: 12, cursor: "pointer", fontFamily: "inherit", fontWeight: 500,
+                  boxShadow: "0 1px 3px rgba(0,0,0,0.06)",
+                }
+              }, cat.icon + " " + cat.name)
+            )
+          ) : null,
+
+          // Suggestions
+          showSuggestions ? h("div", {
+            style: {
+              marginTop: 8, maxHeight: 220, overflowY: "auto",
+              background: "white", borderRadius: 12,
+              boxShadow: "0 4px 20px rgba(0,0,0,0.08)", border: "1px solid #eee",
+            }
+          },
+            getSuggestions().length === 0 && inputText.trim() ?
+              h("div", { style: { padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center" } },
+                h("span", { style: { fontSize: 14, color: "#666" } }, 'הוסף "' + inputText + '" כפריט חדש'),
+                h("span", { style: { fontSize: 11, color: "#aaa" } }, "Enter ↵")
+              ) : null,
+            ...getSuggestions().map((s, idx) =>
+              h("button", {
+                key: s.name + idx,
+                onMouseDown: () => addItem(s.name, s.category, s.price),
+                style: {
+                  width: "100%", padding: "10px 16px", border: "none",
+                  borderBottom: "1px solid #f5f3f0", background: "transparent", cursor: "pointer",
+                  display: "flex", alignItems: "center", justifyContent: "space-between",
+                  fontFamily: "inherit", textAlign: "right", fontSize: 14,
+                }
+              },
+                h("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
+                  h("span", null, CATEGORIES[s.category]?.icon),
+                  h("span", null, s.name),
+                  s.count > 2 ? h("span", {
+                    style: { fontSize: 10, color: "#aaa", background: "#f5f3f0", padding: "1px 6px", borderRadius: 8 }
+                  }, "×" + s.count) : null
+                ),
+                s.price ? h("span", { style: { fontSize: 12, color: "#888" } }, "₪" + s.price) : null
+              )
+            )
+          ) : null
+        ),
+
+        // ── Item List ──
+        h("div", { style: { padding: "8px 16px 160px" } },
+          items.length === 0 ? h("div", { style: { textAlign: "center", padding: "60px 20px", color: "#bbb" } },
+            h("div", { style: { fontSize: 56, marginBottom: 16 } }, "🧺"),
+            h("div", { style: { fontSize: 16, fontWeight: 500, color: "#999", marginBottom: 6 } }, "הרשימה ריקה"),
+            h("div", { style: { fontSize: 13 } }, "התחל להוסיף פריטים למעלה")
+          ) : null,
+
+          // Unchecked items
+          ...filteredUnchecked.map(item =>
+            h("div", {
+              key: item.id, className: "item-row",
+              style: {
+                display: "flex", alignItems: "center", gap: 10,
+                padding: "12px 14px", marginBottom: 6,
+                background: "white", borderRadius: 14,
+                boxShadow: "0 1px 4px rgba(0,0,0,0.04)",
+                transition: "all 0.2s",
+                borderRight: "3px solid " + (CATEGORIES[item.category]?.color || "#ccc"),
+              }
+            },
+              h("div", { onClick: () => toggleItem(item.id), style: { cursor: "pointer" } },
+                h(CheckIcon, { checked: false })
+              ),
+              h("div", { style: { flex: 1, minWidth: 0 } },
+                h("div", { style: { fontSize: 15, fontWeight: 500, color: "#2d2d2d" } }, item.name),
+                h("div", { style: { display: "flex", gap: 6, alignItems: "center", marginTop: 3 } },
+                  h(CategoryBadge, { catKey: item.category, small: true })
+                )
+              ),
+              editingPrice === item.id ?
+                h("div", { style: { display: "flex", gap: 4, alignItems: "center" } },
+                  h("input", {
+                    autoFocus: true, value: priceInput,
+                    onChange: e => setPriceInput(e.target.value),
+                    onKeyDown: e => { if (e.key === "Enter") updatePrice(item.id, priceInput); if (e.key === "Escape") setEditingPrice(null); },
+                    placeholder: "₪",
+                    style: {
+                      width: 60, padding: "4px 8px", borderRadius: 8,
+                      border: "1px solid #ddd", fontSize: 13, fontFamily: "inherit",
+                      textAlign: "center", direction: "ltr",
+                    }
+                  }),
+                  h("button", {
+                    onClick: () => updatePrice(item.id, priceInput),
+                    style: { background: "none", border: "none", fontSize: 16, cursor: "pointer" }
+                  }, "✓")
+                ) :
+                h("button", {
+                  onClick: () => { setEditingPrice(item.id); setPriceInput(item.price?.toString() || ""); },
+                  style: {
+                    background: item.price ? "#f0ede8" : "#f5f3f0",
+                    border: "none", borderRadius: 8, padding: "4px 10px",
+                    fontSize: 13, color: item.price ? "#4a7c59" : "#bbb",
+                    cursor: "pointer", fontFamily: "inherit", fontWeight: item.price ? 600 : 400,
+                  }
+                }, item.price ? "₪" + item.price : "מחיר"),
+              h("button", {
+                onClick: () => removeItem(item.id),
+                style: { background: "none", border: "none", fontSize: 16, color: "#ccc", cursor: "pointer", padding: 4, lineHeight: 1 }
+              }, "✕")
+            )
+          ),
+
+          // Checked section
+          filteredChecked.length > 0 ? h("div", null,
+            h("div", {
+              style: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 4px 8px", marginTop: 8 }
+            },
+              h("span", { style: { fontSize: 13, color: "#aaa", fontWeight: 500 } }, "✅ נקנו (" + filteredChecked.length + ")"),
+              h("button", {
+                onClick: removeChecked,
+                style: { background: "none", border: "none", color: "#c45c4a", fontSize: 12, cursor: "pointer", fontFamily: "inherit", fontWeight: 500 }
+              }, "נקה הכל")
+            ),
+            ...filteredChecked.map(item =>
+              h("div", {
+                key: item.id,
+                style: {
+                  display: "flex", alignItems: "center", gap: 10,
+                  padding: "10px 14px", marginBottom: 4,
+                  background: "#f8f7f4", borderRadius: 14, opacity: 0.6, transition: "all 0.2s",
+                }
+              },
+                h("div", { onClick: () => toggleItem(item.id), style: { cursor: "pointer" } },
+                  h(CheckIcon, { checked: true })
+                ),
+                h("span", { style: { flex: 1, fontSize: 14, textDecoration: "line-through", color: "#999" } }, item.name),
+                item.price ? h("span", { style: { fontSize: 12, color: "#bbb" } }, "₪" + item.price) : null
+              )
+            )
+          ) : null
+        ),
+
+        // ── Bottom bar ──
+        h("div", {
+          style: {
+            position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)",
+            width: "100%", maxWidth: 480,
+            padding: "12px 16px 24px",
+            background: "linear-gradient(transparent, #faf8f5 20%)",
+            pointerEvents: "none",
+          }
+        },
+          h("div", { style: { display: "flex", gap: 10, pointerEvents: "auto" } },
+            h("button", {
+              onClick: shareToWhatsApp,
+              style: {
+                flex: 1, padding: "14px 20px", borderRadius: 16,
+                border: "none", background: "linear-gradient(135deg, #25D366, #128C7E)",
+                color: "white", fontSize: 15, fontWeight: 600,
+                cursor: "pointer", fontFamily: "inherit",
+                display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
+                boxShadow: "0 4px 15px rgba(37,211,102,0.3)",
+              }
+            },
+              h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "white" },
+                h("path", { d: "M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" })
+              ),
+              "שלח לוואטסאפ"
+            ),
+            checkedItems.length > 0 ? h("button", {
+              onClick: removeChecked,
+              style: {
+                padding: "14px 18px", borderRadius: 16,
+                border: "none", background: "white",
+                color: "#c45c4a", fontSize: 14, fontWeight: 600,
+                cursor: "pointer", fontFamily: "inherit",
+                boxShadow: "0 2px 10px rgba(0,0,0,0.08)",
+              }
+            }, "🗑") : null
+          )
+        ),
+
+        // ── Toast ──
+        toast ? h("div", {
+          style: {
+            position: "fixed", top: 20, left: "50%", transform: "translateX(-50%)",
+            background: "rgba(45,90,61,0.95)", color: "white",
+            padding: "10px 24px", borderRadius: 25,
+            fontSize: 14, fontWeight: 500, fontFamily: "'Rubik', sans-serif",
+            boxShadow: "0 4px 15px rgba(0,0,0,0.15)",
+            animation: "fadeIn 0.3s ease", zIndex: 100,
+          }
+        }, toast) : null
+      );
+    }
+
+    // ── Mount ──
+    ReactDOM.createRoot(document.getElementById("root")).render(h(ShukList));
+
+    // ── Register Service Worker ──
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
