@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#121213" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <meta name="apple-mobile-web-app-title" content="וורדל אישי" />
+  <meta name="description" content="משחק ניחוש מילה אישי לחברים ומשפחה" />
+  <title>וורדל אישי</title>
+  <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after {
+      margin: 0; padding: 0; box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
+      height: 100%; overflow: hidden;
+      font-family: 'Rubik', 'Heebo', sans-serif;
+    }
+    body {
+      background: #fff;
+      color: #1a1a1b;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    #root {
+      width: 100%;
+      max-width: 500px;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+    }
+    .create-scroll {
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    ::-webkit-scrollbar { display: none; }
+
+    @keyframes shake {
+      0%,100% { transform: translateX(0); }
+      10%,50%,90% { transform: translateX(-5px); }
+      30%,70% { transform: translateX(5px); }
+    }
+    @keyframes bounce {
+      0%,20%   { transform: translateY(0); }
+      40%      { transform: translateY(-28px); }
+      50%      { transform: translateY(4px); }
+      60%      { transform: translateY(-14px); }
+      80%      { transform: translateY(2px); }
+      100%     { transform: translateY(0); }
+    }
+    @keyframes revealFlip {
+      0%    { transform: rotateX(0deg);   background: white; border-color: #878a8c; color: #1a1a1b; }
+      49.9% { transform: rotateX(-90deg); background: white; border-color: #878a8c; color: #1a1a1b; }
+      50%   { transform: rotateX(-90deg); background: var(--rb, #787c7e); border-color: var(--rb, #787c7e); color: white; }
+      100%  { transform: rotateX(0deg);   background: var(--rb, #787c7e); border-color: var(--rb, #787c7e); color: white; }
+    }
+    @keyframes fadeSlideDown {
+      from { opacity: 0; transform: translateX(-50%) translateY(-10px); }
+      to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to   { opacity: 1; }
+    }
+    @keyframes popScale {
+      0%   { transform: scale(1); }
+      50%  { transform: scale(1.15); }
+      100% { transform: scale(1); }
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+
+  <script>
+  "use strict";
+  const { useState, useEffect, useRef, useCallback, createElement: h } = React;
+
+  // ═══════════════════════════════════════════════
+  // CONSTANTS
+  // ═══════════════════════════════════════════════
+
+  const MAX_GUESSES = 6;
+
+  // Hebrew final letter → base form
+  const FINALS = { 'ך':'כ', 'ם':'מ', 'ן':'נ', 'ף':'פ', 'ץ':'צ' };
+
+  // Standard Israeli keyboard layout
+  const HE_ROWS = [
+    ['ק','ר','א','ט','ו','ן','ם','פ'],
+    ['ש','ד','ג','כ','ע','י','ח','ל','ך','ף'],
+    ['ENTER','ז','ס','ב','ה','נ','מ','צ','ת','ץ','⌫'],
+  ];
+  const EN_ROWS = [
+    ['Q','W','E','R','T','Y','U','I','O','P'],
+    ['A','S','D','F','G','H','J','K','L'],
+    ['ENTER','Z','X','C','V','B','N','M','⌫'],
+  ];
+
+  const RESULT_COLORS = { correct:'#6aaa64', present:'#c9b458', absent:'#787c7e' };
+  const EMOJI = { correct:'🟩', present:'🟨', absent:'⬛' };
+
+  // ═══════════════════════════════════════════════
+  // UTILITIES
+  // ═══════════════════════════════════════════════
+
+  const isHebrew = w => /[\u05D0-\u05EA]/.test(w);
+
+  const norm = (c, heb) => heb ? (FINALS[c] || c) : c.toUpperCase();
+
+  // Compute Wordle colors for a guess vs target
+  function calcColors(guess, target) {
+    const heb = isHebrew(target);
+    const ng = guess.split('').map(c => norm(c, heb));
+    const nt = target.split('').map(c => norm(c, heb));
+    const res = Array(guess.length).fill('absent');
+    const tLeft = [...nt], gLeft = [...ng];
+
+    for (let i = 0; i < ng.length; i++) {
+      if (ng[i] === nt[i]) {
+        res[i] = 'correct'; tLeft[i] = null; gLeft[i] = null;
+      }
+    }
+    for (let i = 0; i < gLeft.length; i++) {
+      if (!gLeft[i]) continue;
+      const j = tLeft.indexOf(gLeft[i]);
+      if (j !== -1) { res[i] = 'present'; tLeft[j] = null; }
+    }
+    return res;
+  }
+
+  // Best color per key from all submitted guesses
+  function keyColors(guesses, target) {
+    const pri = { correct:3, present:2, absent:1 };
+    const map = {};
+    const heb = isHebrew(target);
+    guesses.forEach(({ letters, colors }) => {
+      letters.split('').forEach((ch, i) => {
+        const state = colors[i];
+        const base = norm(ch, heb);
+        // Update both the typed key and its counterpart (base/final)
+        const keys = new Set([ch, base]);
+        Object.entries(FINALS).forEach(([fin, b]) => { if (b === base) keys.add(fin); });
+        keys.forEach(k => {
+          if (!map[k] || pri[state] > pri[map[k]]) map[k] = state;
+        });
+      });
+    });
+    return map;
+  }
+
+  // Encode/decode game data in URL hash (base64 + URI encoding for Unicode)
+  function encode(data) {
+    try { return btoa(unescape(encodeURIComponent(JSON.stringify(data)))); }
+    catch { return ''; }
+  }
+  function decode(hash) {
+    try { return JSON.parse(decodeURIComponent(escape(atob(hash)))); }
+    catch { return null; }
+  }
+
+  // localStorage helpers keyed by puzzle hash
+  function loadState(hash) {
+    try { const v = localStorage.getItem('wordle-' + hash); return v ? JSON.parse(v) : null; }
+    catch { return null; }
+  }
+  function saveState(hash, state) {
+    try { localStorage.setItem('wordle-' + hash, JSON.stringify(state)); } catch {}
+  }
+
+  // ═══════════════════════════════════════════════
+  // TILE
+  // ═══════════════════════════════════════════════
+
+  function Tile({ letter, state, revealing, revealDelay, bounceDelay }) {
+    let bg = 'white', border = state === 'tbd' ? '#878a8c' : '#d3d6da', color = '#1a1a1b';
+    let animation = 'none';
+    const extra = {};
+
+    if (revealing && RESULT_COLORS[state]) {
+      extra['--rb'] = RESULT_COLORS[state];
+      animation = `revealFlip 0.5s ease ${revealDelay || 0}s both`;
+    } else if (!revealing && RESULT_COLORS[state]) {
+      bg = RESULT_COLORS[state]; border = RESULT_COLORS[state]; color = 'white';
+      if (bounceDelay !== undefined) {
+        animation = `bounce 0.9s ease ${bounceDelay}s both`;
+      }
+    }
+
+    return h('div', {
+      style: {
+        width: '100%', aspectRatio: '1/1',
+        border: `2px solid ${border}`,
+        background: bg, color,
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        fontSize: 'clamp(14px, 4.5vw, 28px)', fontWeight: 800,
+        textTransform: 'uppercase', borderRadius: 4,
+        animation, userSelect: 'none', fontFamily: 'inherit',
+        ...extra,
+      }
+    }, letter || '');
+  }
+
+  // ═══════════════════════════════════════════════
+  // BOARD
+  // ═══════════════════════════════════════════════
+
+  function Board({ guesses, current, wordLen, revealRow, shakeRow, winRow }) {
+    return h('div', {
+      style: {
+        display: 'flex', flexDirection: 'column', gap: 5,
+        flex: 1, justifyContent: 'center', padding: '4px 0',
+      }
+    }, Array(MAX_GUESSES).fill(null).map((_, ri) => {
+      const submitted = ri < guesses.length;
+      const isCurrent = ri === guesses.length;
+      const isShaking = ri === shakeRow;
+      const isRevealing = ri === revealRow;
+      const isWon = winRow !== null && ri === winRow;
+      const letters = submitted ? guesses[ri].letters : (isCurrent ? current : '');
+      const colors = submitted ? guesses[ri].colors : [];
+
+      return h('div', {
+        key: ri,
+        style: {
+          display: 'grid',
+          gridTemplateColumns: `repeat(${wordLen}, 1fr)`,
+          gap: 5,
+          animation: isShaking ? 'shake 0.5s ease' : 'none',
+          perspective: 250,
+        }
+      }, Array(wordLen).fill(null).map((_, ci) => {
+        const letter = letters[ci] || '';
+        let state = 'empty';
+        if (submitted) state = colors[ci] || 'absent';
+        else if (isCurrent && letter) state = 'tbd';
+        return h(Tile, {
+          key: ci, letter, state,
+          revealing: submitted && isRevealing,
+          revealDelay: ci * 0.3,
+          bounceDelay: (!isRevealing && isWon) ? ci * 0.1 : undefined,
+        });
+      }));
+    }));
+  }
+
+  // ═══════════════════════════════════════════════
+  // KEYBOARD
+  // ═══════════════════════════════════════════════
+
+  function Key({ label, state, onPress }) {
+    const special = label === 'ENTER' || label === '⌫';
+    const bg = state === 'correct' ? '#6aaa64'
+             : state === 'present' ? '#c9b458'
+             : state === 'absent'  ? '#3a3a3c'
+             : '#d3d6da';
+    const fg = state ? 'white' : '#1a1a1b';
+    return h('button', {
+      onPointerDown: e => { e.preventDefault(); onPress(label); },
+      style: {
+        height: 56, minWidth: special ? 62 : 40, flex: special ? 1.5 : 1,
+        borderRadius: 4, border: 'none',
+        background: bg, color: fg,
+        fontSize: special ? 11 : 16, fontWeight: 700, fontFamily: 'inherit',
+        cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+        userSelect: 'none', touchAction: 'manipulation', transition: 'background 0.15s',
+      }
+    }, label === 'ENTER' ? 'שלח' : label);
+  }
+
+  function Keyboard({ onKey, colors, hebrew }) {
+    const rows = hebrew ? HE_ROWS : EN_ROWS;
+    return h('div', {
+      style: { padding: '4px 6px 10px', display: 'flex', flexDirection: 'column', gap: 6 }
+    }, rows.map((row, i) =>
+      h('div', {
+        key: i, style: { display: 'flex', gap: 5, justifyContent: 'center' }
+      }, row.map(k =>
+        h(Key, { key: k, label: k, state: colors[k], onPress: onKey })
+      ))
+    ));
+  }
+
+  // ═══════════════════════════════════════════════
+  // TOAST
+  // ═══════════════════════════════════════════════
+
+  function Toast({ msg }) {
+    if (!msg) return null;
+    return h('div', {
+      style: {
+        position: 'fixed', top: 72, left: '50%',
+        transform: 'translateX(-50%)',
+        background: '#1a1a1b', color: 'white',
+        padding: '10px 20px', borderRadius: 6,
+        fontSize: 14, fontWeight: 600, zIndex: 1000,
+        animation: 'fadeSlideDown 0.25s ease',
+        whiteSpace: 'nowrap', pointerEvents: 'none',
+        fontFamily: 'inherit',
+      }
+    }, msg);
+  }
+
+  // ═══════════════════════════════════════════════
+  // RESULTS OVERLAY
+  // ═══════════════════════════════════════════════
+
+  function ResultOverlay({ gameStatus, guesses, target, creator, onClose, url }) {
+    const won = gameStatus === 'won';
+
+    const shareWA = () => {
+      const score = won ? `${guesses.length}/${MAX_GUESSES}` : `X/${MAX_GUESSES}`;
+      const grid = guesses.map(g => g.colors.map(c => EMOJI[c]).join('')).join('\n');
+      let msg = `🟩 *וורדל אישי* ${score}\n`;
+      if (creator) msg += `(פאזל מאת ${creator})\n`;
+      msg += '\n' + grid + '\n\n👉 שחק גם אתה:\n' + url;
+      window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank');
+    };
+
+    return h('div', {
+      onClick: e => { if (e.target === e.currentTarget) onClose(); },
+      style: {
+        position: 'fixed', inset: 0,
+        background: 'rgba(0,0,0,0.55)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        zIndex: 500, animation: 'fadeIn 0.3s ease', padding: 20,
+      }
+    },
+      h('div', {
+        style: {
+          background: 'white', borderRadius: 16, padding: '24px 24px 28px',
+          width: '100%', maxWidth: 340, direction: 'rtl', textAlign: 'center',
+          boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
+        }
+      },
+        h('div', { style: { fontSize: 44, marginBottom: 6 } }, won ? '🎉' : '😔'),
+        h('h2', { style: { fontSize: 22, fontWeight: 800, marginBottom: 4 } },
+          won ? `ניחשת ב-${guesses.length}/${MAX_GUESSES}!` : 'לא הצלחת הפעם'),
+        !won ? h('div', { style: { fontSize: 15, color: '#555', marginBottom: 10 } },
+          'המילה הייתה: ',
+          h('span', { style: { fontWeight: 800, color: '#1a1a1b', letterSpacing: 2 } }, target.toUpperCase())
+        ) : null,
+
+        // Emoji grid
+        h('div', {
+          style: { fontFamily: 'monospace', fontSize: 26, lineHeight: 1.4, margin: '16px 0', letterSpacing: 3 }
+        }, guesses.map((g, i) =>
+          h('div', { key: i }, g.colors.map(c => EMOJI[c]).join(''))
+        )),
+
+        // WhatsApp share
+        h('button', {
+          onClick: shareWA,
+          style: {
+            width: '100%', padding: '13px', borderRadius: 12, border: 'none',
+            background: 'linear-gradient(135deg,#25D366,#128C7E)',
+            color: 'white', fontSize: 15, fontWeight: 700,
+            cursor: 'pointer', fontFamily: 'inherit',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+            marginBottom: 10,
+          }
+        },
+          h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'white' },
+            h('path', { d: 'M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z' })
+          ),
+          'שתף תוצאות בוואטסאפ'
+        ),
+        h('button', {
+          onClick: onClose,
+          style: {
+            background: 'none', border: 'none', color: '#888',
+            fontSize: 13, cursor: 'pointer', fontFamily: 'inherit',
+          }
+        }, 'סגור')
+      )
+    );
+  }
+
+  // ═══════════════════════════════════════════════
+  // PLAY SCREEN
+  // ═══════════════════════════════════════════════
+
+  function PlayScreen({ data, hash }) {
+    const { w: target, c: creator, h: hint } = data;
+    const wordLen = target.length;
+    const hebrew = isHebrew(target);
+    const url = window.location.href;
+
+    // Restore or init state from localStorage
+    const initState = () => {
+      const saved = loadState(hash);
+      if (saved && saved.target === target) {
+        return {
+          guesses: saved.guesses || [],
+          status: saved.status || 'playing',
+        };
+      }
+      return { guesses: [], status: 'playing' };
+    };
+
+    const [guesses, setGuesses] = useState(() => initState().guesses);
+    const [status, setStatus] = useState(() => initState().status);
+    const [current, setCurrent] = useState('');
+    const [revealRow, setRevealRow] = useState(null);
+    const [shakeRow, setShakeRow] = useState(null);
+    const [winRow, setWinRow] = useState(null);
+    const [toast, setToast] = useState('');
+    const [showHint, setShowHint] = useState(false);
+    const [showResult, setShowResult] = useState(false);
+    const blocked = useRef(false);
+
+    // Persist state
+    useEffect(() => {
+      saveState(hash, { target, guesses, status });
+    }, [guesses, status]);
+
+    // Show result overlay if game already done
+    useEffect(() => {
+      if (status !== 'playing') {
+        const wonGuessRow = status === 'won'
+          ? guesses.findIndex(g => g.colors.every(c => c === 'correct'))
+          : null;
+        if (wonGuessRow !== null) setWinRow(wonGuessRow);
+        setTimeout(() => setShowResult(true), 400);
+      }
+    }, []);
+
+    const toast_ = useCallback((msg, dur = 1500) => {
+      setToast(msg);
+      setTimeout(() => setToast(''), dur);
+    }, []);
+
+    const submit = useCallback(() => {
+      if (blocked.current || status !== 'playing') return;
+      if (current.length !== wordLen) {
+        setShakeRow(guesses.length);
+        toast_(`המילה חייבת להיות בת ${wordLen} אותיות`);
+        setTimeout(() => setShakeRow(null), 600);
+        return;
+      }
+      const colors = calcColors(current, target);
+      const entry = { letters: current, colors };
+      const newGuesses = [...guesses, entry];
+      blocked.current = true;
+      setCurrent('');
+      setRevealRow(guesses.length);
+      setGuesses(newGuesses);
+
+      const revealEnd = (wordLen - 1) * 300 + 600;
+      setTimeout(() => {
+        setRevealRow(null);
+        blocked.current = false;
+        const won = colors.every(c => c === 'correct');
+        if (won) {
+          setStatus('won');
+          setWinRow(guesses.length);
+          const msgs = ['מושלם! 🎯','כל הכבוד! ⭐','מדהים! 🔥','מעולה! 👏','ניחשת! ✨','מצוין! 🎉'];
+          toast_(msgs[Math.min(guesses.length, msgs.length - 1)]);
+          setTimeout(() => setShowResult(true), 1400);
+        } else if (newGuesses.length >= MAX_GUESSES) {
+          setStatus('lost');
+          toast_(`המילה: ${target.toUpperCase()}`, 3000);
+          setTimeout(() => setShowResult(true), 1400);
+        }
+      }, revealEnd);
+    }, [current, guesses, status, target, wordLen, toast_]);
+
+    const handleKey = useCallback((key) => {
+      if (blocked.current || status !== 'playing') return;
+      if (key === '⌫' || key === 'Backspace') {
+        setCurrent(p => p.slice(0, -1));
+      } else if (key === 'ENTER' || key === 'Enter') {
+        submit();
+      } else {
+        const isHebKey = /^[\u05D0-\u05EA]$/.test(key);
+        const isEnKey  = /^[a-zA-Z]$/.test(key);
+        if (!isHebKey && !isEnKey) return;
+        if (hebrew && !isHebKey) return;
+        if (!hebrew && !isEnKey) return;
+        if (current.length >= wordLen) return;
+        setCurrent(p => p + (hebrew ? key : key.toUpperCase()));
+      }
+    }, [current, status, hebrew, wordLen, submit]);
+
+    // Physical keyboard
+    useEffect(() => {
+      const handler = e => { if (!e.metaKey && !e.ctrlKey) handleKey(e.key); };
+      window.addEventListener('keydown', handler);
+      return () => window.removeEventListener('keydown', handler);
+    }, [handleKey]);
+
+    const kc = keyColors(guesses, target);
+    const boardMaxW = Math.min(wordLen * 66 + (wordLen - 1) * 5, window.innerWidth - 32);
+
+    return h('div', {
+      style: {
+        display: 'flex', flexDirection: 'column', height: '100%',
+        direction: hebrew ? 'rtl' : 'ltr',
+      }
+    },
+      // Header
+      h('div', {
+        style: {
+          borderBottom: '1px solid #e0e0e0', textAlign: 'center',
+          padding: '10px 20px 8px', flexShrink: 0, background: 'white',
+          position: 'relative',
+        }
+      },
+        creator
+          ? h('div', { style: { fontSize: 12, color: '#888', marginBottom: 2 } },
+              `פאזל מאת ${creator}`)
+          : null,
+        h('div', { style: { fontSize: 20, fontWeight: 800, letterSpacing: 4, color: '#1a1a1b' } },
+          'וורדל'),
+        hint && !showHint
+          ? h('button', {
+              onClick: () => setShowHint(true),
+              style: {
+                marginTop: 4, padding: '3px 14px', borderRadius: 20,
+                border: '1px solid #c9b458', background: '#fffbee',
+                color: '#9a7000', fontSize: 11, cursor: 'pointer',
+                fontFamily: 'inherit', fontWeight: 600,
+              }
+            }, '💡 הצג רמז')
+          : null,
+        hint && showHint
+          ? h('div', { style: { fontSize: 12, color: '#9a7000', marginTop: 4, fontWeight: 600 } },
+              `💡 ${hint}`)
+          : null,
+        status !== 'playing'
+          ? h('button', {
+              onClick: () => setShowResult(true),
+              style: {
+                position: 'absolute', top: '50%', left: 12,
+                transform: 'translateY(-50%)',
+                padding: '4px 10px', borderRadius: 20,
+                border: '1px solid #d3d6da', background: '#f7f7f8',
+                color: '#444', fontSize: 11, cursor: 'pointer',
+                fontFamily: 'inherit', fontWeight: 600,
+              }
+            }, status === 'won' ? '🏆 תוצאות' : '📊 תוצאות')
+          : null,
+      ),
+
+      // Board area
+      h('div', {
+        style: {
+          flex: 1, display: 'flex', flexDirection: 'column',
+          alignItems: 'center', padding: '0 16px', overflow: 'hidden',
+        }
+      },
+        h('div', {
+          style: { width: boardMaxW, flex: 1, display: 'flex', flexDirection: 'column' }
+        },
+          h(Board, { guesses, current, wordLen, revealRow, shakeRow, winRow })
+        )
+      ),
+
+      // Keyboard
+      h(Keyboard, { onKey: handleKey, colors: kc, hebrew }),
+
+      // Toast
+      h(Toast, { msg: toast }),
+
+      // Result overlay
+      showResult
+        ? h(ResultOverlay, {
+            gameStatus: status, guesses, target, creator,
+            url, onClose: () => setShowResult(false),
+          })
+        : null,
+    );
+  }
+
+  // ═══════════════════════════════════════════════
+  // CREATE SCREEN
+  // ═══════════════════════════════════════════════
+
+  function CreateScreen() {
+    const [word, setWord]       = useState('');
+    const [creator, setCreator] = useState('');
+    const [hint, setHint]       = useState('');
+    const [genUrl, setGenUrl]   = useState('');
+    const [error, setError]     = useState('');
+    const [copied, setCopied]   = useState(false);
+
+    const validate = w => {
+      const t = w.trim();
+      if (!t) return 'יש להזין מילה';
+      if (t.length < 3) return 'לפחות 3 אותיות';
+      if (t.length > 8) return 'עד 8 אותיות';
+      if (!/^[\u05D0-\u05EA]+$/.test(t) && !/^[a-zA-Z]+$/.test(t))
+        return 'אותיות עברית בלבד, או אנגלית בלבד';
+      return null;
+    };
+
+    const generate = () => {
+      const err = validate(word);
+      if (err) { setError(err); return; }
+      setError('');
+      const data = { w: word.trim() };
+      if (creator.trim()) data.c = creator.trim();
+      if (hint.trim())    data.h = hint.trim();
+      const base = window.location.href.split('#')[0].split('?')[0];
+      setGenUrl(base + '#' + encode(data));
+    };
+
+    const shareWA = () => {
+      if (!genUrl) return;
+      const wlen = word.trim().length;
+      const heb = isHebrew(word);
+      let msg = `🟩 *וורדל אישי*\n`;
+      if (creator.trim()) msg += `*${creator.trim()}* שלח לך פאזל ניחוש מילה!\n`;
+      else msg += 'קיבלת פאזל ניחוש מילה!\n';
+      msg += `\n📏 המילה בת *${wlen}* אותיות`;
+      if (heb) msg += ' (עברית)';
+      msg += `\n🎯 יש לך ${MAX_GUESSES} ניסיונות`;
+      if (hint.trim()) msg += `\n💡 רמז: ${hint.trim()}`;
+      msg += `\n\n👉 לחץ לניחוש:\n${genUrl}`;
+      window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank');
+    };
+
+    const copyLink = () => {
+      const fallback = () => {
+        const el = document.createElement('textarea');
+        el.value = genUrl; document.body.appendChild(el);
+        el.select(); document.execCommand('copy');
+        document.body.removeChild(el);
+      };
+      const done = () => { setCopied(true); setTimeout(() => setCopied(false), 2000); };
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(genUrl).then(done, () => { fallback(); done(); });
+      } else {
+        fallback(); done();
+      }
+    };
+
+    const inp = {
+      width: '100%', padding: '13px 16px', borderRadius: 12,
+      border: '2px solid #e0e0e0', fontSize: 15, fontFamily: 'inherit',
+      outline: 'none', direction: 'rtl', background: '#fafafa',
+      transition: 'border-color 0.2s',
+    };
+
+    return h('div', { className: 'create-scroll', style: { flex: 1 } },
+      // Header banner
+      h('div', {
+        style: {
+          background: 'linear-gradient(135deg,#1a1a2e 0%,#16213e 100%)',
+          borderBottom: '3px solid #6aaa64',
+          padding: '16px 20px',
+          textAlign: 'center',
+        }
+      },
+        h('div', { style: { fontSize: 22, fontWeight: 800, letterSpacing: 4, color: 'white' } }, 'וורדל'),
+        h('div', { style: { fontSize: 12, color: '#aaa', marginTop: 2 } }, 'ניחוש מילה אישי'),
+      ),
+
+      h('div', { style: { padding: '20px 18px 40px', direction: 'rtl', display: 'flex', flexDirection: 'column', gap: 14 } },
+        // Intro
+        h('div', { style: { textAlign: 'center', padding: '4px 0 10px' } },
+          h('div', { style: { fontSize: 36, marginBottom: 8 } }, '🟩🟨⬛'),
+          h('p', { style: { fontSize: 14, color: '#555', lineHeight: 1.6 } },
+            'בחר מילה סודית, שתף דרך וואטסאפ ותן לחברים ומשפחה לנחש!')
+        ),
+
+        // Word
+        h('div', null,
+          h('label', { style: { display: 'block', fontSize: 12, fontWeight: 700, color: '#444', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 } }, 'המילה הסודית *'),
+          h('input', {
+            value: word,
+            onChange: e => { setWord(e.target.value); setError(''); setGenUrl(''); },
+            placeholder: 'הקלד כאן...',
+            style: { ...inp, fontSize: 22, fontWeight: 800, textAlign: 'center', letterSpacing: 3 },
+            autoComplete: 'off', autoCorrect: 'off', spellCheck: false,
+          }),
+          error ? h('div', { style: { color: '#c45c4a', fontSize: 12, marginTop: 5, fontWeight: 600 } }, '⚠ ' + error) : null,
+          word.trim().length > 0 && !error
+            ? h('div', { style: { color: '#666', fontSize: 12, marginTop: 5 } },
+                `${word.trim().length} אותיות · ${isHebrew(word) ? 'עברית' : 'אנגלית'}`)
+            : null,
+        ),
+
+        // Creator name
+        h('div', null,
+          h('label', { style: { display: 'block', fontSize: 12, fontWeight: 700, color: '#444', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 } }, 'שמך (אופציונלי)'),
+          h('input', { value: creator, onChange: e => setCreator(e.target.value), placeholder: 'אמא, דוד משה, יוסי...', style: inp })
+        ),
+
+        // Hint
+        h('div', null,
+          h('label', { style: { display: 'block', fontSize: 12, fontWeight: 700, color: '#444', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 } }, 'רמז (אופציונלי)'),
+          h('input', { value: hint, onChange: e => setHint(e.target.value), placeholder: 'רמז קטן לעזור...', style: inp })
+        ),
+
+        // Generate
+        h('button', {
+          onClick: generate,
+          style: {
+            width: '100%', padding: '14px', borderRadius: 12, border: 'none',
+            background: '#6aaa64', color: 'white', fontSize: 16, fontWeight: 700,
+            cursor: 'pointer', fontFamily: 'inherit', letterSpacing: 0.5,
+          }
+        }, 'צור קישור לפאזל 🎲'),
+
+        // Generated link
+        genUrl ? h('div', {
+          style: {
+            background: '#f0faf0', border: '2px solid #6aaa64',
+            borderRadius: 12, padding: 16, display: 'flex', flexDirection: 'column', gap: 10,
+          }
+        },
+          h('div', { style: { fontSize: 13, fontWeight: 700, color: '#3d8c3d', textAlign: 'center' } }, '✅ הפאזל מוכן לשיתוף!'),
+
+          // WhatsApp
+          h('button', {
+            onClick: shareWA,
+            style: {
+              width: '100%', padding: '14px', borderRadius: 10, border: 'none',
+              background: 'linear-gradient(135deg,#25D366,#128C7E)',
+              color: 'white', fontSize: 15, fontWeight: 700, cursor: 'pointer',
+              fontFamily: 'inherit', display: 'flex', alignItems: 'center',
+              justifyContent: 'center', gap: 8,
+            }
+          },
+            h('svg', { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'white' },
+              h('path', { d: 'M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z' })
+            ),
+            'שתף בוואטסאפ'
+          ),
+
+          // Copy
+          h('button', {
+            onClick: copyLink,
+            style: {
+              width: '100%', padding: '10px', borderRadius: 10,
+              border: '1px solid #ccc', background: 'white',
+              color: '#555', fontSize: 13, cursor: 'pointer',
+              fontFamily: 'inherit', fontWeight: 600,
+            }
+          }, copied ? '✅ הועתק!' : '📋 העתק קישור'),
+
+          // URL preview
+          h('div', { style: { fontSize: 10, color: '#aaa', wordBreak: 'break-all', lineHeight: 1.5, textAlign: 'center' } }, genUrl),
+        ) : null,
+
+        // How to play
+        h('div', {
+          style: {
+            marginTop: 6, padding: '14px 16px', borderRadius: 12,
+            background: '#f7f7f8', border: '1px solid #eee',
+          }
+        },
+          h('div', { style: { fontSize: 13, fontWeight: 700, marginBottom: 8, color: '#333' } }, '❓ איך משחקים'),
+          h('div', { style: { fontSize: 12, color: '#555', lineHeight: 1.8 } },
+            h('div', null, '🟩 אות נכונה במקום הנכון'),
+            h('div', null, '🟨 אות נכונה במקום הלא נכון'),
+            h('div', null, '⬛ אות לא קיימת במילה'),
+            h('div', { style: { marginTop: 4, color: '#888' } }, `יש ${MAX_GUESSES} ניסיונות · מילות עברית ואנגלית · 3–8 אותיות`),
+          )
+        ),
+      )
+    );
+  }
+
+  // ═══════════════════════════════════════════════
+  // APP ROOT
+  // ═══════════════════════════════════════════════
+
+  function App() {
+    const [gameData, setGameData] = useState(null);
+    const [hash, setHash]         = useState('');
+    const [err, setErr]           = useState('');
+
+    const loadHash = useCallback(() => {
+      const hashStr = window.location.hash.slice(1);
+      if (!hashStr) { setGameData(null); setHash(''); setErr(''); return; }
+      const d = decode(hashStr);
+      if (d && d.w && d.w.length >= 3 && d.w.length <= 8) {
+        setGameData(d); setHash(hashStr); setErr('');
+      } else {
+        setErr('הקישור אינו תקין. בקש מהשולח קישור חדש.');
+        setGameData(null);
+      }
+    }, []);
+
+    useEffect(() => {
+      loadHash();
+      window.addEventListener('hashchange', loadHash);
+      return () => window.removeEventListener('hashchange', loadHash);
+    }, [loadHash]);
+
+    return h('div', {
+      style: {
+        direction: 'rtl', fontFamily: "'Rubik', 'Heebo', sans-serif",
+        maxWidth: 500, margin: '0 auto', height: '100%', display: 'flex', flexDirection: 'column',
+      }
+    },
+      err
+        ? h('div', { style: { padding: 24, textAlign: 'center' } },
+            h('div', { style: { fontSize: 48, marginBottom: 12 } }, '⚠️'),
+            h('div', { style: { fontSize: 16, color: '#c45c4a', fontWeight: 600 } }, err),
+            h('button', {
+              onClick: () => { window.location.hash = ''; },
+              style: {
+                marginTop: 16, padding: '10px 24px', borderRadius: 10, border: 'none',
+                background: '#6aaa64', color: 'white', fontSize: 14, fontWeight: 700,
+                cursor: 'pointer', fontFamily: 'inherit',
+              }
+            }, 'צור פאזל חדש')
+          )
+        : gameData
+          ? h(PlayScreen, { data: gameData, hash })
+          : h(CreateScreen)
+    );
+  }
+
+  ReactDOM.createRoot(document.getElementById('root')).render(h(App));
+  </script>
+</body>
+</html>
