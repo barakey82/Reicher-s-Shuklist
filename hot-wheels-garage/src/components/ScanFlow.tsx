@@ -27,6 +27,7 @@ export function ScanFlow({ editing, onClose, onSave }: Props) {
   const [details, setDetails] = useState<CarDetails>(editing ?? BLANK);
   const [fromAi, setFromAi] = useState(false);
   const [error, setError] = useState('');
+  const [canRetry, setCanRetry] = useState(true);
   const [saving, setSaving] = useState(false);
   const request = useRef<AbortController | null>(null);
 
@@ -57,6 +58,7 @@ export function ScanFlow({ editing, onClose, onSave }: Props) {
     } catch (err) {
       if (controller.signal.aborted) return;
       console.error(err);
+      setCanRetry(!(err instanceof ScanError) || err.canRetry);
       setError(err instanceof ScanError ? err.message : 'Something went wrong with that scan.');
       setStep('photos');
     }
@@ -112,7 +114,7 @@ export function ScanFlow({ editing, onClose, onSave }: Props) {
             {error && (
               <div role="alert" className="mb-4 rounded-2xl bg-sun p-4 text-asphalt">
                 <p className="font-bold">{error}</p>
-                <p>Try the scan again, or type the details in yourself.</p>
+                <p>{canRetry ? 'Try the scan again, or type the details in yourself.' : 'You can still park this car: type the details in yourself.'}</p>
               </div>
             )}
             <div className="mx-auto grid max-w-lg gap-4">
@@ -122,10 +124,10 @@ export function ScanFlow({ editing, onClose, onSave }: Props) {
           </div>
           <footer className="px-safe shrink-0 border-t border-line bg-panel pt-3 pb-[calc(.75rem+env(safe-area-inset-bottom))]">
             <div className="mx-auto grid max-w-lg gap-2">
-              <button className="btn track-slab min-h-16 font-display text-2xl font-normal" disabled={!carPhoto && !basePhoto} onClick={() => void scan()}>
+              <button className={`btn ${error && !canRetry ? 'order-last' : 'track-slab min-h-16 font-display text-2xl font-normal'}`} disabled={!carPhoto && !basePhoto} onClick={() => void scan()}>
                 {error ? 'Scan again' : 'Identify my car'}
               </button>
-              <button className="btn" onClick={() => void typeItIn()}>
+              <button className={`btn ${error && !canRetry ? 'track-slab min-h-16 font-display text-2xl font-normal' : ''}`} onClick={() => void typeItIn()}>
                 Type it in myself
               </button>
             </div>
