@@ -1,14 +1,18 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { playBlip, playFanfare, playRev, playSlam, playWhoosh, speak, stopSounds } from '../lib/audio';
 import { getVideo } from '../lib/db';
-import { blobUrl, glowColor } from '../lib/images';
+import { blobUrl, carImage, glowColor } from '../lib/images';
 import { useOverlay } from '../lib/overlays';
-import type { Car } from '../lib/types';
+import type { Car, RoomStyle } from '../lib/types';
+import { ErrorBoundary } from './ErrorBoundary';
 import { Icon } from './Icon';
 import { RarityBadge, StatBars } from './ui';
 
+const Stage3D = lazy(() => import('./Stage3D'));
+
 interface Props {
   car: Car;
+  room: RoomStyle;
   /** Just scanned: celebrate. */
   fresh: boolean;
   sound: boolean;
@@ -16,10 +20,13 @@ interface Props {
   onClose: () => void;
 }
 
-const SCENES = [4000, 4000, 4600]; // milliseconds
+const SCENES = [3800, 5600, 4600]; // milliseconds
+const PATIENCE = 8000; // then the show goes on without 3D
 const END = SCENES.length;
 
-export function Showreel({ car, fresh, sound, onSound, onClose }: Props) {
+export function Showreel({ car: given, room, fresh, sound, onSound, onClose }: Props) {
+  const [car] = useState(given); // a model finishing mid-show must not restart it
+  const [stage, setStage] = useState<'loading' | '3d' | 'flat'>('loading');
   const [scene, setScene] = useState(0);
   const [run, setRun] = useState(0); // bumping this restarts every animation
   const [clip, setClip] = useState<Blob | null | 'loading'>(car.hasVideo ? 'loading' : null);
@@ -41,16 +48,23 @@ export function Showreel({ car, fresh, sound, onSound, onClose }: Props) {
     return stopSounds;
   }, [car.id, car.hasVideo]);
 
+  useEffect(() => {
+    if (playClip || stage !== 'loading') return;
+    const t = setTimeout(() => setStage('flat'), PATIENCE);
+    return () => clearTimeout(t);
+  }, [playClip, stage]);
+
   // Scene timer
   useEffect(() => {
-    if (playClip || scene === END) return;
+    if (playClip || scene === END || stage === 'loading') return;
     const t = setTimeout(() => setScene((s) => s + 1), SCENES[scene]);
     return () => clearTimeout(t);
-  }, [scene, run, playClip]);
+  }, [scene, run, playClip, stage]);
 
   // Soundtrack
+  const waiting = stage === 'loading';
   useEffect(() => {
-    if (playClip) return;
+    if (playClip || waiting) return;
     const timers: ReturnType<typeof setTimeout>[] = [];
     const at = (ms: number, fn: () => void) => timers.push(setTimeout(fn, ms));
     if (scene === 0) {
@@ -58,7 +72,8 @@ export function Showreel({ car, fresh, sound, onSound, onClose }: Props) {
       at(1750, playSlam);
       at(2100, () => speak(`${fresh ? 'New in the garage! ' : ''}${car.name}!`));
     } else if (scene === 1) {
-      at(0, playWhoosh);
+      at(0, playRev);
+      at(1100, playWhoosh);
       [0, 1, 2].forEach((i) => at(700 + i * 450, () => playBlip(i)));
     } else if (scene === 2) {
       at(0, playFanfare);
@@ -68,7 +83,7 @@ export function Showreel({ car, fresh, sound, onSound, onClose }: Props) {
       timers.forEach(clearTimeout);
       if (scene !== 2) stopSounds(); // let the fun fact finish on the last screen
     };
-  }, [scene, run, playClip, car.name, car.funFact, fresh]);
+  }, [scene, run, playClip, waiting, car.name, car.funFact, fresh]);
 
   // Leaving the app stops the show instead of talking in a pocket
   useEffect(() => {
@@ -96,7 +111,8 @@ export function Showreel({ car, fresh, sound, onSound, onClose }: Props) {
 
   const glow = glowColor(car.colorHex);
   const ended = scene === END;
-  const photo = blobUrl(car.photo);
+  const flat = stage === 'flat';
+  const photo = carImage(car);
   const longest = Math.max(...car.name.split(' ').map((w) => w.length), car.name.length / 2.4);
   const nameSize = `min(${Math.max(8, Math.min(19, 130 / longest)).toFixed(1)}vw, 6rem)`;
 
@@ -105,15 +121,28 @@ export function Showreel({ car, fresh, sound, onSound, onClose }: Props) {
       {playClip ? (
         clip instanceof Blob && <ClipPlayer key={run} video={clip} muted={!sound} onEnded={() => (setPlayClip(false), setScene(END))} onBroken={() => setPlayClip(false)} />
       ) : (
+        <>
+        {!flat && (
+          <ErrorBoundary fallback={<Broken onBroken={() => setStage('flat')} />}>
+            <Suspense>
+              <Stage3D car={car} room={room} scene={scene} run={run} onReady={() => setStage((s) => (s === 'loading' ? '3d' : s))} onBroken={() => setStage('flat')} />
+            </Suspense>
+          </ErrorBoundary>
+        )}
+        {waiting ? (
+          <p className="absolute inset-0 grid place-items-center bg-black font-display text-2xl text-muted">Lights, camera…</p>
+        ) : (
         <div key={run} className="absolute inset-0">
           {scene === 0 && (
             <div className="absolute inset-0 [animation:fade-in_.4s]">
               {/* Whole photo in sharp focus over a blurred copy, so a wide
                   picture of the car is never cropped on a tall screen */}
-              <div className="absolute inset-0 [animation:reel-reveal_4s_both]">
-                <img src={photo} alt="" className="absolute inset-0 size-full scale-110 object-cover opacity-45 blur-xl" />
-                <img src={photo} alt="" className="absolute top-[12%] h-[52%] w-full object-contain" />
-              </div>
+              {flat && (
+                <div className="absolute inset-0 [animation:reel-reveal_4s_both]">
+                  <img src={photo} alt="" className="absolute inset-0 size-full scale-110 object-cover opacity-45 blur-xl" />
+                  <img src={photo} alt="" className="absolute top-[12%] h-[52%] w-full object-contain" />
+                </div>
+              )}
               <div className="absolute inset-0 bg-[linear-gradient(transparent_55%,#000c_85%)]" />
               <Beam side="left" />
               <Beam side="right" />
@@ -134,7 +163,7 @@ export function Showreel({ car, fresh, sound, onSound, onClose }: Props) {
           )}
           {scene === 1 && (
             <div className="absolute inset-0">
-              <img src={photo} alt="" className="absolute inset-y-0 left-0 h-full w-auto max-w-none min-w-full object-cover [animation:reel-kenburns_4.2s_linear_both]" />
+              {flat && <img src={photo} alt="" className="absolute inset-y-0 left-0 h-full w-auto max-w-none min-w-full object-cover [animation:reel-kenburns_5.8s_linear_both]" />}
               <div className="absolute inset-0 bg-[linear-gradient(transparent_35%,#000d_78%)]" />
               <div className="absolute inset-x-0 bottom-[13%] px-6 [animation:reel-drive_.5s_cubic-bezier(.1,.9,.3,1)_both]">
                 <div className="mx-auto max-w-lg">
@@ -145,10 +174,10 @@ export function Showreel({ car, fresh, sound, onSound, onClose }: Props) {
           )}
           {scene >= 2 && (
             <div className="absolute inset-0">
-              <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_36%,color-mix(in_oklab,var(--glow)_60%,#000),#000_72%)]" />
+              <div className={flat ? "absolute inset-0 bg-[radial-gradient(ellipse_at_50%_36%,color-mix(in_oklab,var(--glow)_60%,#000),#000_72%)]" : "absolute inset-0 bg-[linear-gradient(transparent_48%,#000d_74%)]"} />
               <Sparks color={glow} />
-              <div className="absolute inset-0 grid content-center justify-items-center gap-6 px-6 pb-24">
-                <img src={photo} alt={car.name} className="aspect-[4/3] w-full max-w-md rounded-2xl border-4 object-cover [animation:reel-rise_.6s_both]" style={{ borderColor: glow, boxShadow: `0 0 70px ${glow}` }} />
+              <div className={`absolute inset-0 grid justify-items-center gap-6 px-6 ${flat ? 'content-center pb-24' : 'content-end pb-[calc(7rem+env(safe-area-inset-bottom))]'}`}>
+                {flat && <img src={photo} alt={car.name} className="aspect-[4/3] w-full max-w-md rounded-2xl border-4 object-cover [animation:reel-rise_.6s_both]" style={{ borderColor: glow, boxShadow: `0 0 70px ${glow}` }} />}
                 <div className="grid max-w-md gap-2 text-center [animation:reel-rise_.6s_.35s_both]">
                   <p className="font-display text-3xl leading-tight">{car.name}</p>
                   <p className="text-xl leading-snug">{car.funFact || 'One of a kind, and it lives in your garage.'}</p>
@@ -157,6 +186,8 @@ export function Showreel({ car, fresh, sound, onSound, onClose }: Props) {
             </div>
           )}
         </div>
+        )}
+        </>
       )}
 
       <div className="absolute inset-x-0 top-0 pt-safe">
@@ -164,7 +195,7 @@ export function Showreel({ car, fresh, sound, onSound, onClose }: Props) {
           <div className="flex gap-1.5 px-4 pt-3" aria-hidden="true">
             {SCENES.map((ms, i) => (
               <div key={`${run}-${i}`} className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/25">
-                {i <= scene && <div className="keep-timing size-full origin-left bg-track" style={{ '--scene': `${ms}ms`, animation: i === scene ? `reel-progress ${ms}ms linear` : 'none' } as CSSProperties} />}
+                {i <= scene && !waiting && <div className="keep-timing size-full origin-left bg-track" style={{ '--scene': `${ms}ms`, animation: i === scene ? `reel-progress ${ms}ms linear` : 'none' } as CSSProperties} />}
               </div>
             ))}
           </div>
@@ -198,6 +229,12 @@ export function Showreel({ car, fresh, sound, onSound, onClose }: Props) {
       </div>
     </div>
   );
+}
+
+/** Shown when the 3D set could not even load: switches to the flat show. */
+function Broken({ onBroken }: { onBroken: () => void }) {
+  useEffect(onBroken, []);
+  return null;
 }
 
 function Beam({ side }: { side: 'left' | 'right' }) {

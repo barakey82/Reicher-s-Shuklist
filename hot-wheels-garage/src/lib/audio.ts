@@ -190,6 +190,46 @@ export function playFanfare() {
   );
 }
 
+/** A motor that keeps running until stopped; `set` takes speed 0 to 1. */
+export function startMotor(): { set(speed: number, boost: boolean): void; stop: Stop } {
+  let set: ((speed: number, boost: boolean) => void) | null = null;
+  const before = new Set(active);
+  voice(600, (c, out, t) => {
+    const low = c.createBiquadFilter();
+    low.type = 'lowpass';
+    low.Q.value = 2;
+    const oscs = [1, 1.01, 0.5].map((ratio) => {
+      const osc = c.createOscillator();
+      osc.type = 'sawtooth';
+      const g = c.createGain();
+      g.gain.value = 0.3;
+      osc.connect(g).connect(low);
+      return { osc, ratio };
+    });
+    const wind = noiseSource(c);
+    const windGain = c.createGain();
+    windGain.gain.value = 0;
+    const band = c.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = 900;
+    wind.connect(band).connect(windGain).connect(out);
+    low.connect(out);
+    out.gain.setValueAtTime(0, t);
+    set = (speed, boost) => {
+      const now = c.currentTime;
+      const f = 48 + speed * 150 + (boost ? 22 : 0);
+      for (const { osc, ratio } of oscs) osc.frequency.setTargetAtTime(f * ratio, now, 0.06);
+      low.frequency.setTargetAtTime(280 + speed * 1500 + (boost ? 700 : 0), now, 0.06);
+      out.gain.setTargetAtTime(0.13 + speed * 0.1, now, 0.08);
+      windGain.gain.setTargetAtTime(boost ? 0.7 : speed * 0.2, now, 0.08);
+    };
+    set(0, false);
+    return [...oscs.map((o) => o.osc), wind];
+  });
+  const mine = [...active].filter((s) => !before.has(s));
+  return { set: (speed, boost) => set?.(speed, boost), stop: () => mine.forEach((s) => s()) };
+}
+
 export function speak(text: string) {
   const synth = window.speechSynthesis;
   if (!synth || !soundOn || !voiceOn || !text) return;

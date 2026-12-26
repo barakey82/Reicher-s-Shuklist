@@ -15,12 +15,17 @@ const PATHS = {
   pencil: 'M4 20l1-4.500L16 4.500l3.5 3.500L8.5 19zM13.5 7l3.5 3.5',
   search: 'M11 17.500a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM16 16l4.5 4.5',
   skip: 'M5 5l9 7-9 7zM18 5v14',
+  flag: 'M5 21V4M5 5h14l-3 4 3 4H5M10 5v8',
+  room: 'M4 20V10a8 8 0 0 1 16 0v10M8 20v-9a4 4 0 0 1 8 0v9M2.5 20h19',
+  cube: 'M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9',
+  turn: 'M20 12a8 8 0 1 1-2.500-5.800M20 3v5h-5',
+  bolt: 'M13 2.500L5 13.500h6l-1 8 8-11h-6z',
   check: 'M4.5 12.500l5 5L19.5 7',
 } as const;
 
 export function Icon({ name, size = 24 }: { name: keyof typeof PATHS; size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill={name === 'play' ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill={name === 'play' || name === 'bolt' ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
       <path d={PATHS[name]} />
     </svg>
   );

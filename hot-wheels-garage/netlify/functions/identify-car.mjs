@@ -1,4 +1,4 @@
-import { normalizeCarDetails, RARITIES } from '../../shared/car-schema.mjs';
+import { BODY_TYPES, normalizeCarDetails, RARITIES } from '../../shared/car-schema.mjs';
 
 const API_ROOT = 'https://generativelanguage.googleapis.com/v1beta/models';
 const DEFAULT_MODEL = 'gemini-helium';
@@ -42,7 +42,9 @@ Fields:
 - year: e.g. "2023", or ""
 - series: e.g. "HW J-Imports", or ""
 - rarity: one of ${RARITIES.map((r) => `"${r}"`).join(', ')}
-- colorHex: the main body colour as #rrggbb
+- colorHex: the main body colour as #rrggbb (the paint, not the metal base, the hand or the table)
+- accentHex: the second colour, from stripes, graphics or trim, as #rrggbb
+- bodyType: the closest shape: "street" (coupe or sedan), "sports" (low supercar), "muscle" (classic American), "hatch" (small hatchback), "suv", "truck" (pickup or monster truck), "van" (van or bus), "race" (open-wheel racer), "hotrod" (hot rod or wild fantasy car). Work it out from the name if the body is not visible.
 - funFact: 1-2 short, exciting, true sentences for a kid about this car. No scary or adult content.
 - stats: playful speed, style and stunt scores, whole numbers from 1 to 100
 - aiVideoPrompt: one cinematic sentence describing this exact car (colour, details, wheels) for an AI video generator. No people.`;
@@ -55,6 +57,8 @@ const RESPONSE_SCHEMA = {
     series: { type: 'string' },
     rarity: { type: 'string', enum: [...RARITIES] },
     colorHex: { type: 'string' },
+    accentHex: { type: 'string' },
+    bodyType: { type: 'string', enum: [...BODY_TYPES] },
     funFact: { type: 'string' },
     stats: {
       type: 'object',
@@ -67,7 +71,7 @@ const RESPONSE_SCHEMA = {
     },
     aiVideoPrompt: { type: 'string' },
   },
-  required: ['name', 'year', 'series', 'rarity', 'colorHex', 'funFact', 'stats', 'aiVideoPrompt'],
+  required: ['name', 'year', 'series', 'rarity', 'colorHex', 'accentHex', 'bodyType', 'funFact', 'stats', 'aiVideoPrompt'],
 };
 
 const json = (status, body) =>

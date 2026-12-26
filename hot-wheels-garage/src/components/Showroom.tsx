@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { ShowroomEngine, ViewMode } from '../three/ShowroomEngine';
-import type { Car } from '../lib/types';
+import { useProgress } from '../lib/builder';
+import { ROOMS, type Car, type RoomStyle } from '../lib/types';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Icon } from './Icon';
 import { Joystick } from './Joystick';
@@ -13,6 +14,9 @@ interface Props {
   paused: boolean;
   /** Set when a car should be brought into view (new car, "See in showroom"). */
   focusId: string | null;
+  room: RoomStyle;
+  onRoom: (room: RoomStyle) => void;
+  onRace: (id: string) => void;
   onOpen: (id: string) => void;
   onSettings: () => void;
   onScan: () => void;
@@ -25,7 +29,7 @@ const MODES: [ViewMode, string][] = [
 ];
 
 export function Showroom(props: Props) {
-  const { cars, paused, focusId, onOpen, onSettings, onScan } = props;
+  const { cars, paused, focusId, room, onRoom, onRace, onOpen, onSettings, onScan } = props;
   const engine = useRef<ShowroomEngine | null>(null);
   const [mode, setMode] = useState<ViewMode>('focus');
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -36,6 +40,9 @@ export function Showroom(props: Props) {
   }, [ready, focusId, cars.length]);
 
   const active = cars.find((c) => c.id === activeId);
+  const building = active?.model?.status === 'building';
+  const progress = useProgress(active?.id);
+  const roomAt = ROOMS.findIndex(([r]) => r === room);
   const position = cars.findIndex((c) => c.id === activeId) + 1;
 
   return (
@@ -43,6 +50,7 @@ export function Showroom(props: Props) {
       <Suspense fallback={<p className="grid h-full place-items-center font-display text-2xl text-muted">Turning on the lights…</p>}>
         <Showroom3D
           cars={cars}
+          room={room}
           paused={paused}
           engineRef={engine}
           onReady={() => setReady(true)}
@@ -65,6 +73,18 @@ export function Showroom(props: Props) {
             <Icon name="gear" />
           </button>
         </div>
+        {cars.length > 0 && (
+          <div className="px-safe mt-2 flex justify-between">
+            <button onClick={() => onRoom(ROOMS[(roomAt + 1) % ROOMS.length][0])} aria-label={`Change room, now ${ROOMS[roomAt]?.[1]}`} className="pointer-events-auto flex min-h-12 items-center gap-2 rounded-xl border border-line bg-panel/85 px-3 font-bold">
+              <Icon name="room" /> {ROOMS[roomAt]?.[1]}
+            </button>
+            {active && (
+              <button onClick={() => onRace(active.id)} className="track-slab pointer-events-auto flex min-h-12 items-center gap-2 rounded-xl px-4 font-display text-xl">
+                <Icon name="flag" /> Race
+              </button>
+            )}
+          </div>
+        )}
       </header>
 
       {!cars.length && <EmptyGarage onScan={onScan} />}
@@ -77,14 +97,14 @@ export function Showroom(props: Props) {
           <button onClick={() => onOpen(active.id)} className="pointer-events-auto min-w-0 flex-1 rounded-2xl border border-line bg-panel/90 px-3 py-2.5 text-center">
             <span className="block truncate font-display text-xl leading-tight">{active.name}</span>
             <span className="block text-[0.95rem] text-muted">
-              {mode === 'focus' ? `Car ${position} of ${cars.length}. Tap for stats` : 'Tap for stats'}
+              {building ? `Building the real 3D model… ${progress}%` : mode === 'focus' ? `Car ${position} of ${cars.length}. Tap for stats` : 'Tap for stats'}
             </span>
           </button>
           {mode === 'focus' && <Arrow side="right" onClick={() => engine.current?.step(1)} />}
         </div>
       )}
       {mode === 'overview' && cars.length > 0 && (
-        <p className="pointer-events-none absolute inset-x-0 bottom-4 text-center font-bold">Tap a car to drive up to it</p>
+        <p className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-panel/90 px-5 py-2 text-center font-bold whitespace-nowrap">Tap a car to drive up to it</p>
       )}
     </ErrorBoundary>
   );

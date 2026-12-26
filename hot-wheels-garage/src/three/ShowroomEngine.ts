@@ -1,8 +1,13 @@
 import * as THREE from 'three';
 import { glowColor } from '../lib/images';
-import type { Car } from '../lib/types';
-import { CARD_H, CARD_W, drawCard } from './cardArt';
+import type { Car, RoomStyle } from '../lib/types';
+import { borrowModel, toyCar, type Borrowed } from './carModels';
 import { layoutFor, type GarageLayout } from './layout';
+import { disposeTree, softDisc, studioLight } from './lighting';
+import { MirrorFloor } from './mirrorFloor';
+import { drawPlaque, PLAQUE_H, PLAQUE_W } from './plaque';
+import { buildRoom, ROOM_LOOKS, type RoomParts } from './rooms';
+import { place, Track } from './track';
 
 export type ViewMode = 'focus' | 'walk' | 'overview';
 
@@ -20,9 +25,16 @@ interface Spot {
   car: Car;
   key: string;
   pos: THREE.Vector3;
-  card: THREE.Group;
-  mirror: THREE.Mesh;
-  face: THREE.MeshBasicMaterial;
+  /** Turns with the stand; holds the toy car or the real model. */
+  rig: THREE.Group;
+  toy: THREE.Object3D;
+  real: Borrowed | null;
+  loading: boolean;
+  pop: number;
+  spin: number;
+  push: number;
+  plaque: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  scan: THREE.Group;
   hit: THREE.Mesh;
 }
 
@@ -32,90 +44,49 @@ interface Pose {
   pitch: number;
 }
 
-const BG = 0x090c13;
 const ORANGE = 0xff6a13;
-const CARD_Y = 2.15;
-const EYE = 1.75;
+const STAND_H = 0.34;
+const EYE = 1.65;
 const FOV = 50;
-const FOG = 0.03;
-/** Sharp card textures are kept only for the cars closest to the camera, so a
- *  200-car garage uses no more graphics memory than a 12-car one. */
-const SHARP_CARDS = 12;
+const ROOM_BETWEEN_ROWS = 6.3;
+const TURN_SPEED = 0.45;
+/** Real models and name plaques exist only for the cars nearest the camera, so
+ *  a 200-car garage needs no more graphics memory than a 10-car one. */
+const NEAR_MODELS = 8;
+const NEAR_PLAQUES = 12;
 
 const ease = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
 const clamp = THREE.MathUtils.clamp;
-
-function gradientTexture(draw: (ctx: CanvasRenderingContext2D, size: number) => void, size = 128) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  draw(canvas.getContext('2d')!, size);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
+const modelKey = (car: Car) => (car.model?.status === 'ready' ? `${car.model.at}:${car.model.flip ?? false}` : '');
 
 export class ShowroomEngine {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 160);
-  private fog = new THREE.FogExp2(BG, FOG);
+  private fog = new THREE.FogExp2(0, 0.02);
   private raycaster = new THREE.Raycaster();
   private abort = new AbortController();
   private resizer: ResizeObserver;
 
+  private style: RoomStyle;
   private room = new THREE.Group();
+  private parts: RoomParts | null = null;
+  private floor: MirrorFloor | null = null;
   private layout: GarageLayout = layoutFor(0);
   private spots: Spot[] = [];
   private discs: THREE.InstancedMesh | null = null;
+  private sky = new THREE.HemisphereLight(0xffffff, 0x222222, 1);
+  private sun = new THREE.DirectionalLight(0xffffff, 1);
   private keyLight = new THREE.PointLight(0xffffff, 0, 9, 1.6);
-  private runner!: THREE.Sprite;
-  private sign: THREE.Mesh | null = null;
-  private track: THREE.Curve<THREE.Vector3> | null = null;
-  private shimmer: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  private env = new Map<string, THREE.WebGLRenderTarget>();
+  private track: Track | null = null;
+  private runner = new THREE.Group();
 
-  private softCards = new Map<string, THREE.Texture>();
-  private sharpCards = new Map<string, THREE.Texture>();
-  private pending = new Set<string>();
-  private nextTextureCheck = 0;
-
-  private glowTex = gradientTexture((c, s) => {
-    const g = c.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-    g.addColorStop(0, 'rgba(255,255,255,1)');
-    g.addColorStop(0.35, 'rgba(255,255,255,.42)');
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    c.fillStyle = g;
-    c.fillRect(0, 0, s, s);
-  });
-  private beamTex = gradientTexture((c, s) => {
-    const g = c.createLinearGradient(0, 0, 0, s);
-    g.addColorStop(0, 'rgba(255,255,255,.9)');
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    c.fillStyle = g;
-    c.fillRect(0, 0, s, s);
-  });
-  private discTex = gradientTexture((c, s) => {
-    c.fillStyle = '#161b26';
-    c.fillRect(0, 0, s, s);
-    c.translate(s / 2, s / 2);
-    for (let i = 0; i < 36; i++) {
-      c.fillStyle = i % 9 === 0 ? '#ffffff' : '#5a657d';
-      c.fillRect(s * 0.4, -s * (i % 9 === 0 ? 0.012 : 0.004), s * 0.07, s * (i % 9 === 0 ? 0.024 : 0.008));
-      c.rotate(Math.PI / 18);
-    }
-    c.strokeStyle = '#38425a';
-    c.lineWidth = s * 0.008;
-    c.beginPath();
-    c.arc(0, 0, s * 0.33, 0, Math.PI * 2);
-    c.stroke();
-  }, 512);
-  private floorTex = gradientTexture((c, s) => {
-    // Mostly opaque so the mirrored cards below read as a polished floor.
-    c.fillStyle = 'rgba(9,12,19,.8)';
-    c.fillRect(0, 0, s, s);
-    c.strokeStyle = 'rgba(70,120,210,.55)';
-    c.lineWidth = 2;
-    c.strokeRect(0, 0, s, s);
-  }, 256);
+  private glowTex = softDisc();
+  private shadowTex = softDisc('rgba(0,0,0,1)', 'rgba(0,0,0,0)', 0.25);
+  private plaques = new Map<string, THREE.Texture>();
+  private drawing = new Set<string>();
+  private nextNearCheck = 0;
 
   private mode: ViewMode = 'focus';
   private activeId: string | null = null;
@@ -129,43 +100,20 @@ export class ShowroomEngine {
   private time = 0;
   private slowFrames = 0;
   private pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  private mirrorQuality = 0.55;
   private calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   private disposed = false;
 
-  constructor(private canvas: HTMLCanvasElement, private events: EngineEvents) {
+  constructor(private canvas: HTMLCanvasElement, style: RoomStyle, private events: EngineEvents) {
+    this.style = style;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(this.pixelRatio);
-    this.scene.background = new THREE.Color(BG);
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.scene.fog = this.fog;
     this.camera.rotation.order = 'YXZ';
-    this.floorTex.wrapS = this.floorTex.wrapT = THREE.RepeatWrapping;
-    this.floorTex.anisotropy = 8;
-
-    const sun = new THREE.DirectionalLight(0xdfe8ff, 1.6);
-    sun.position.set(3, 8, 6);
-    this.scene.add(new THREE.HemisphereLight(0x9db8ff, 0x1a120c, 1.1), sun, this.keyLight, this.room);
-
-    this.shimmer = new THREE.Mesh(
-      new THREE.PlaneGeometry(CARD_W, CARD_H),
-      new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        uniforms: { time: { value: 0 }, tilt: { value: 0 } },
-        vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-        fragmentShader: `varying vec2 vUv; uniform float time; uniform float tilt;
-          void main(){
-            float d = vUv.x*.8 + vUv.y*.6;
-            float sweep = fract(d*.55 - time*.12 + tilt*1.4);
-            float band = smoothstep(.0,.1,sweep)*smoothstep(.26,.12,sweep);
-            vec3 rainbow = .5+.5*cos(6.2831*(d*1.3+tilt*2.+vec3(0.,.33,.67)));
-            gl_FragColor = vec4(rainbow*band*.3 + band*.06, 1.);
-          }`,
-      }),
-    );
-    this.shimmer.position.z = 0.075;
-    this.shimmer.visible = false;
-    this.shimmer.renderOrder = 5;
+    this.sun.position.set(3, 8, 6);
+    this.scene.add(this.sky, this.sun, this.keyLight, this.room);
+    this.applyLook();
 
     this.bindInput();
     this.resizer = new ResizeObserver(() => this.resize());
@@ -176,13 +124,33 @@ export class ShowroomEngine {
   // ---------------------------------------------------------------- public
 
   setCars(cars: Car[]) {
-    const signature = (c: Car) => `${c.id}:${c.updatedAt}`;
-    if (cars.length === this.spots.length && cars.length > 0 && cars.every((c, i) => signature(c) === this.spots[i].key)) return;
+    const key = (c: Car) => `${c.id}:${c.updatedAt}`;
+    if (this.parts && cars.length === this.spots.length && cars.every((c, i) => key(c) === this.spots[i].key)) {
+      // Same cars: only the state of their 3D models can have changed
+      cars.forEach((car, i) => {
+        const spot = this.spots[i];
+        const changed = modelKey(car) !== modelKey(spot.car);
+        spot.car = car;
+        if (changed) {
+          this.dropModel(spot);
+          this.nextNearCheck = 0;
+        }
+      });
+      return;
+    }
     this.build(cars);
     const stillThere = cars.some((c) => c.id === this.activeId);
     if (!stillThere) this.changeActive(cars[0]?.id ?? null);
     if (this.mode !== 'walk') this.goTo(this.targetPose(), 0.9);
     else this.collide(this.pose.pos);
+  }
+
+  setRoom(style: RoomStyle) {
+    if (style === this.style) return;
+    this.style = style;
+    this.applyLook();
+    this.build(this.spots.map((s) => s.car));
+    if (this.mode !== 'walk') this.goTo(this.targetPose(), 0.6);
   }
 
   setActive(id: string) {
@@ -236,79 +204,118 @@ export class ShowroomEngine {
     this.abort.abort();
     this.resizer.disconnect();
     this.clearRoom();
-    for (const t of [...this.softCards.values(), ...this.sharpCards.values()]) t.dispose();
-    for (const t of [this.glowTex, this.beamTex, this.discTex, this.floorTex]) t.dispose();
-    this.shimmer.geometry.dispose();
-    this.shimmer.material.dispose();
+    for (const t of [...this.plaques.values(), this.glowTex, this.shadowTex]) t.dispose();
+    for (const t of this.env.values()) t.dispose();
     this.renderer.dispose();
+    this.renderer.forceContextLoss(); // phones allow only a few at a time
   }
 
   // ---------------------------------------------------------------- scene
 
+  private get look() {
+    return ROOM_LOOKS[this.style];
+  }
+
+  private applyLook() {
+    const { look } = this;
+    let env = this.env.get(look.light);
+    if (!env) this.env.set(look.light, (env = studioLight(this.renderer, look.light)));
+    this.scene.environment = env.texture;
+    this.scene.environmentIntensity = look.envPower;
+    this.scene.background = new THREE.Color(look.haze);
+    this.fog.color.set(look.haze);
+    this.fog.density = look.hazeDensity;
+    this.sky.color.set(look.sky);
+    this.sky.groundColor.set(look.ground);
+    this.sky.intensity = look.ambient;
+    this.sun.intensity = look.sun;
+  }
+
   private clearRoom() {
-    this.shimmer.removeFromParent();
-    this.room.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      mesh.geometry?.dispose();
-      for (const m of [mesh.material ?? []].flat()) m.dispose();
-      if (o instanceof THREE.InstancedMesh) o.dispose();
-      if (o.userData.ownTexture) (o.userData.ownTexture as THREE.Texture).dispose();
-    });
+    for (const spot of this.spots) {
+      this.dropModel(spot);
+      spot.rig.remove(spot.toy); // its parts are shared by every toy car
+    }
+    this.runner.removeFromParent();
+    this.floor?.dispose();
+    this.floor?.mesh.removeFromParent();
+    this.floor = null;
+    disposeTree(this.room);
     this.room.clear();
     this.spots = [];
     this.discs = null;
+    this.parts = null;
   }
 
   private build(cars: Car[]) {
     this.clearRoom();
     this.layout = layoutFor(cars.length);
-    this.buildShell();
-    if (cars.length) this.buildPedestals(cars);
+    const { halfWidth, front, back } = this.layout;
+    const { look } = this;
+    this.parts = buildRoom(this.style, this.layout);
+    this.room.add(this.parts.solid, this.parts.ceiling);
+    this.floor = new MirrorFloor(halfWidth * 2, front - back + 4, look.floor, this.fog);
+    this.floor.mesh.position.set(0, 0, (front + back) / 2 + 2);
+    this.room.add(this.floor.mesh);
+    this.sizeFloor();
+    this.buildTrack(back + 1.1);
+    this.buildSign(back + 0.12);
+    if (cars.length) this.buildStands(cars);
 
-    const cardBox = new THREE.BoxGeometry(CARD_W + 0.1, CARD_H + 0.1, 0.12);
-    const plane = new THREE.PlaneGeometry(CARD_W, CARD_H);
-    const hitBox = new THREE.BoxGeometry(2.5, 3.5, 1.9);
-    const hitMaterial = new THREE.MeshBasicMaterial();
     const live = new Set<string>();
+    const hitBox = new THREE.BoxGeometry(2.6, 2.1, 2.4);
+    const hitMaterial = new THREE.MeshBasicMaterial();
+    const plaqueGeo = new THREE.PlaneGeometry(PLAQUE_W, PLAQUE_H);
+    const shadowGeo = new THREE.PlaneGeometry(1.75, 2.9).rotateX(-Math.PI / 2);
+    const shadowMat = new THREE.MeshBasicMaterial({ map: this.shadowTex, transparent: true, opacity: look.shadow, depthWrite: false });
 
     this.spots = cars.map((car, i) => {
       const { x, z } = this.layout.spots[i];
       const key = `${car.id}:${car.updatedAt}`;
       live.add(key);
-      const glow = new THREE.Color(glowColor(car.colorHex));
-      const face = new THREE.MeshBasicMaterial({ color: 0x10141d, toneMapped: false });
-      const card = new THREE.Group();
-      card.position.set(x, CARD_Y, z);
-      const front = new THREE.Mesh(plane, face);
-      front.position.z = 0.065;
-      card.add(new THREE.Mesh(cardBox, new THREE.MeshStandardMaterial({ color: glow, emissive: glow, emissiveIntensity: 0.55, roughness: 0.4 })), front);
+      const rig = new THREE.Group();
+      rig.position.set(x, STAND_H, z);
+      const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+      shadow.position.y = 0.012;
+      const toy = toyCar(car);
+      rig.add(shadow, toy);
 
-      const mirror = new THREE.Mesh(plane, face);
-      mirror.scale.y = -1;
-      mirror.position.set(x, -CARD_Y, z + 0.065);
+      const plaque = new THREE.Mesh(plaqueGeo, new THREE.MeshBasicMaterial({ transparent: true, toneMapped: false }));
+      plaque.position.set(x, 0.2, z + 1.5);
+      plaque.rotation.x = -0.32;
+      plaque.visible = false;
+
+      const scan = this.scanner();
+      scan.position.set(x, STAND_H, z);
 
       const hit = new THREE.Mesh(hitBox, hitMaterial);
-      hit.position.set(x, 1.75, z);
+      hit.position.set(x, 1, z);
       hit.visible = false; // still found by the raycaster
       hit.userData.id = car.id;
 
-      this.room.add(card, mirror, hit);
-      return { car, key, pos: new THREE.Vector3(x, 0, z), card, mirror, face, hit };
+      this.room.add(rig, plaque, scan, hit);
+      return { car, key, pos: new THREE.Vector3(x, 0, z), rig, toy, real: null, loading: false, pop: 1, spin: 0.75 + i * 0.9, push: 0, plaque, scan, hit };
     });
 
-    for (const cache of [this.softCards, this.sharpCards]) {
-      for (const [key, tex] of cache) {
-        if (!live.has(key)) {
-          tex.dispose();
-          cache.delete(key);
-        }
-      }
+    for (const [key, tex] of this.plaques) {
+      if (live.has(key)) continue;
+      tex.dispose();
+      this.plaques.delete(key);
     }
-    for (const spot of this.spots) this.applyTexture(spot);
-    this.nextTextureCheck = 0;
+    this.nextNearCheck = 0;
   }
 
-  private instanced(geometry: THREE.BufferGeometry, material: THREE.Material, y: number, cars: Car[], tint = 1) {
+  /** Rising ring of light, shown while a car's real model is being made. */
+  private scanner() {
+    const group = new THREE.Group();
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.22, 0.018, 8, 64).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.9, 0.25), toneMapped: false }));
+    const sheet = new THREE.Mesh(new THREE.CircleGeometry(1.2, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: ORANGE, transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false }));
+    group.add(ring, sheet);
+    group.visible = false;
+    return group;
+  }
+
+  private instanced(geometry: THREE.BufferGeometry, material: THREE.Material, y: number, cars: Car[], tint = 0) {
     const mesh = new THREE.InstancedMesh(geometry, material, cars.length);
     const m = new THREE.Matrix4();
     cars.forEach((car, i) => {
@@ -321,197 +328,157 @@ export class ShowroomEngine {
     return mesh;
   }
 
-  private buildPedestals(cars: Car[]) {
-    const additive = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false } as const;
-    const base = new THREE.CylinderGeometry(1.12, 1.24, 0.42, 48);
-    const metal = new THREE.MeshStandardMaterial({ color: 0x1b2130, metalness: 0.5, roughness: 0.45 });
-    this.instanced(base, metal, 0.21, cars, 0);
-    const ring = new THREE.TorusGeometry(1.15, 0.032, 10, 64).rotateX(Math.PI / 2);
-    const neon = new THREE.MeshBasicMaterial({ toneMapped: false });
-    this.instanced(ring, neon, 0.43, cars);
-    const lower = new THREE.TorusGeometry(1.25, 0.02, 8, 64).rotateX(Math.PI / 2);
-    this.instanced(lower, neon.clone(), 0.03, cars);
-    // Reflections of the ring and base under the see-through floor
-    for (const [geo, mat, y, tint] of [[base.clone(), metal.clone(), 0.21, 0], [ring.clone(), neon.clone(), 0.43, 1]] as const) {
-      this.instanced(geo, mat, y, cars, tint).scale.y = -1;
+  private buildStands(cars: Car[]) {
+    const { look } = this;
+    const dark = look.light === 'dark';
+    const body = new THREE.LatheGeometry([[0, 0], [1.42, 0], [1.42, 0.05], [1.34, 0.09], [1.34, STAND_H - 0.05], [1.3, STAND_H - 0.01], [0, STAND_H - 0.01]].map(([r, y]) => new THREE.Vector2(r, y)), 64);
+    this.instanced(body, new THREE.MeshStandardMaterial({ color: look.stand, metalness: look.standMetal, roughness: 0.3 }), 0, cars);
+    this.instanced(new THREE.CylinderGeometry(1.352, 1.352, 0.035, 64, 1, true), new THREE.MeshBasicMaterial({ toneMapped: false }), STAND_H - 0.1, cars, dark ? 1.6 : 1.1);
+
+    // Turning top with fine marks, so the rotation is visible
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 512;
+    const c = canvas.getContext('2d')!;
+    c.fillStyle = dark ? '#262d3a' : '#e4e6ea';
+    c.fillRect(0, 0, 512, 512);
+    c.translate(256, 256);
+    c.fillStyle = dark ? '#7f8ba3' : '#a3a8b2';
+    for (let i = 0; i < 48; i++) {
+      c.fillRect(224, -1.5, i % 4 ? 10 : 22, 3);
+      c.rotate(Math.PI / 24);
     }
+    c.strokeStyle = dark ? '#465066' : '#c6cad1';
+    c.lineWidth = 3;
+    c.beginPath();
+    c.arc(0, 0, 208, 0, Math.PI * 2);
+    c.stroke();
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.userData.own = true;
+    this.discs = this.instanced(new THREE.CircleGeometry(1.28, 64).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map, metalness: dark ? 0.5 : 0, roughness: 0.35 }), STAND_H, cars);
 
-    this.discs = this.instanced(
-      new THREE.CircleGeometry(1.1, 48).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ map: this.discTex, emissiveMap: this.discTex, emissive: 0xffffff, emissiveIntensity: 0.35, roughness: 0.6 }),
-      0.425,
-      cars,
-      0,
-    );
-
-    const halo = this.instanced(new THREE.PlaneGeometry(5, 5).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ ...additive, map: this.glowTex, opacity: 0.5 }), 0.012, cars, 0.9);
-    halo.renderOrder = 2;
-    const beam = this.instanced(new THREE.CylinderGeometry(0.3, 1.5, 6, 32, 1, true), new THREE.MeshBasicMaterial({ ...additive, map: this.beamTex, opacity: 0.1, side: THREE.DoubleSide }), 3.4, cars, 1);
-    beam.renderOrder = 3;
-    this.instanced(new THREE.CylinderGeometry(0.2, 0.34, 0.3, 20), new THREE.MeshStandardMaterial({ color: 0x232a3a, metalness: 0.6, roughness: 0.4 }), 6.5, cars, 0);
-    this.instanced(new THREE.CircleGeometry(0.31, 20).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xfff3dc }), 6.34, cars, 0);
+    const halo = dark
+      ? new THREE.MeshBasicMaterial({ map: this.glowTex, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending })
+      : new THREE.MeshBasicMaterial({ map: this.shadowTex, transparent: true, opacity: 0.35, depthWrite: false });
+    this.instanced(new THREE.PlaneGeometry(4.4, 4.4).rotateX(-Math.PI / 2), halo, 0.011, cars, dark ? 0.9 : 0);
   }
 
-  private buildShell() {
-    const { halfWidth, front, back } = this.layout;
-    const depth = front - back + 6;
-    const width = halfWidth * 2;
-    const midZ = (front + back) / 2 + 3;
-
-    const floorGeo = new THREE.PlaneGeometry(width, depth).rotateX(-Math.PI / 2);
-    const uv = floorGeo.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * width, uv.getY(i) * depth);
-    const floor = new THREE.Mesh(floorGeo, new THREE.MeshBasicMaterial({ map: this.floorTex, transparent: true, depthWrite: false }));
-    floor.position.z = midZ;
-    floor.renderOrder = 1;
-
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x141a28, roughness: 0.9 });
-    const wall = (w: number, x: number, z: number, turn: number) => {
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, 9), wallMat);
-      mesh.position.set(x, 4.5, z);
-      mesh.rotation.y = turn;
-      return mesh;
-    };
-    this.room.add(floor, wall(width, 0, back, 0), wall(depth, -halfWidth, midZ, Math.PI / 2), wall(depth, halfWidth, midZ, -Math.PI / 2));
-
-    // Light tubes along the side walls
-    const tubes = Math.max(2, Math.floor(depth / 3.6));
-    const tube = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06, 4.6, 0.06), new THREE.MeshBasicMaterial({ color: 0x3f7dff, toneMapped: false }), tubes * 2);
-    const m = new THREE.Matrix4();
-    for (let i = 0; i < tubes; i++) {
-      const z = back + 1.6 + i * 3.6;
-      tube.setMatrixAt(i * 2, m.makeTranslation(-halfWidth + 0.08, 3.2, z));
-      tube.setMatrixAt(i * 2 + 1, m.makeTranslation(halfWidth - 0.08, 3.2, z));
-    }
-    this.room.add(tube);
-
-    this.buildTrack(back + 1.3, halfWidth);
-    this.buildSign(back + 0.1);
-  }
-
-  /** The signature piece: an orange track with a loop, and a spark racing it. */
-  private buildTrack(z: number, halfWidth: number) {
-    const r = 1.75;
-    const y0 = 0.75;
-    const cx = halfWidth > 8 ? -COLUMN_OFFSET : 0;
-    const points: THREE.Vector3[] = [];
-    const steps = 10;
-    for (let i = 0; i < steps; i++) points.push(new THREE.Vector3(-halfWidth + ((cx + halfWidth) * i) / steps, y0, z));
-    for (let i = 0; i <= 40; i++) {
-      const a = (i / 40) * Math.PI * 2;
-      points.push(new THREE.Vector3(cx + Math.sin(a) * r, y0 + r - Math.cos(a) * r, z - 0.25 + (i / 40) * 0.5));
-    }
-    for (let i = 1; i <= steps; i++) points.push(new THREE.Vector3(cx + ((halfWidth - cx) * i) / steps, y0, z + 0.25));
-    const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal');
-    this.track = curve;
-
-    const n = 260;
-    const half = 0.24;
-    const lip = 0.09;
-    // Cross-section: raised lip, flat bed, raised lip
-    const section: [number, number][] = [[-half, lip], [-half, 0], [half, 0], [half, lip]];
-    const pos: number[] = [];
-    const index: number[] = [];
-    for (let i = 0; i <= n; i++) {
-      const p = curve.getPointAt(i / n);
-      const t = curve.getTangentAt(i / n);
-      const len = Math.hypot(t.x, t.y) || 1;
-      const nx = -t.y / len;
-      const ny = t.x / len;
-      for (const [w, h] of section) pos.push(p.x + nx * h, p.y + ny * h, p.z + w);
-      if (i < n) {
-        for (let s = 0; s < 3; s++) {
-          const a = i * 4 + s;
-          index.push(a, a + 4, a + 1, a + 1, a + 4, a + 5);
-        }
-      }
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setIndex(index);
-    geo.computeVertexNormals();
-    this.room.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: ORANGE, emissive: ORANGE, emissiveIntensity: 0.45, roughness: 0.5, side: THREE.DoubleSide })));
-
-    this.runner = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, color: 0xffe2a8, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-    this.runner.scale.setScalar(0.9);
+  /** The signature piece: an orange loop track along the back wall. */
+  private buildTrack(z: number) {
+    const { halfWidth } = this.layout;
+    const r = 1.3;
+    const cx = halfWidth > 8 ? -1.7 : 0; // between two columns of cars
+    this.track = new Track(-halfWidth, 0.62, z - 0.3).straight(halfWidth + cx).loop(r, -0.6).straight(halfWidth - cx).finish(false);
+    this.room.add(this.track.mesh(0.2, 0xff5200, this.look.light === 'dark' ? 0.2 : 0.05));
+    const posts: THREE.BufferGeometry[] = [];
+    for (let x = -halfWidth + 1.2; x < halfWidth; x += 2.4) posts.push(new THREE.CylinderGeometry(0.03, 0.05, 0.56, 12).translate(x, 0.28, x < cx ? z - 0.3 : z + 0.3));
+    const metal = new THREE.MeshStandardMaterial({ color: 0x8d97a8, roughness: 0.35, metalness: 0.7 });
+    for (const post of posts) this.room.add(new THREE.Mesh(post, metal));
     this.room.add(this.runner);
+    this.dressRunner();
+  }
+
+  /** The little car on the wall track is always a copy of the active one. */
+  private dressRunner() {
+    this.runner.clear();
+    const car = this.activeSpot()?.car ?? this.spots[0]?.car;
+    if (car) this.runner.add(toyCar(car));
+    this.runner.scale.setScalar(0.3);
   }
 
   private buildSign(z: number) {
+    const { look } = this;
     const canvas = document.createElement('canvas');
     canvas.width = 1024;
     canvas.height = 192;
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 1.39), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }));
-    sign.position.set(0, 7.4, z);
-    sign.userData.ownTexture = tex;
-    this.sign = sign;
+    tex.userData.own = true;
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(5, 0.94), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }));
+    sign.position.set(0, 4.15, z);
     this.room.add(sign);
     void document.fonts.load('100px "Racing Sans One"').catch(() => null).then(() => {
       const c = canvas.getContext('2d')!;
       c.font = '118px "Racing Sans One"';
       c.textAlign = 'center';
       c.textBaseline = 'middle';
-      c.shadowColor = '#ff6a13';
-      c.shadowBlur = 34;
-      c.fillStyle = '#ffe9d6';
+      c.shadowColor = look.signGlow;
+      c.shadowBlur = look.light === 'dark' ? 34 : 0;
+      c.fillStyle = look.sign;
       for (let i = 0; i < 2; i++) c.fillText('VIRTUAL GARAGE', 512, 100, 960);
       tex.needsUpdate = true;
     });
   }
 
-  // ---------------------------------------------------------------- card textures
+  // ---------------------------------------------------------------- models and plaques near the camera
 
-  private applyTexture(spot: Spot) {
-    const tex = this.sharpCards.get(spot.key) ?? this.softCards.get(spot.key);
-    if (!tex || spot.face.map === tex) return;
-    const first = !spot.face.map;
-    spot.face.map = tex;
-    spot.face.color.set(0xffffff);
-    if (first) spot.face.needsUpdate = true;
+  private dropModel(spot: Spot) {
+    if (!spot.real) return;
+    spot.rig.remove(spot.real.object);
+    spot.real.release();
+    spot.real = null;
+    spot.toy.visible = true;
   }
 
-  private async loadTexture(spot: Spot, sharp: boolean) {
-    const cache = sharp ? this.sharpCards : this.softCards;
-    const job = `${spot.key}:${sharp}`;
-    if (cache.has(spot.key) || this.pending.has(job)) return;
-    this.pending.add(job);
+  private async loadModel(spot: Spot) {
+    spot.loading = true;
+    const wanted = modelKey(spot.car);
     try {
-      const tex = new THREE.CanvasTexture(await drawCard(spot.car, sharp ? 1 : 0.25));
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = sharp ? 8 : 1;
-      const current = this.spots.find((s) => s.key === spot.key);
-      if (this.disposed || !current) return tex.dispose();
-      cache.set(spot.key, tex);
-      this.applyTexture(current);
+      const real = await borrowModel(spot.car);
+      if (!real) return;
+      if (this.disposed || !this.spots.includes(spot) || modelKey(spot.car) !== wanted) return real.release();
+      this.dropModel(spot);
+      spot.real = real;
+      spot.toy.visible = false;
+      spot.rig.add(real.object);
+      spot.pop = 0;
     } catch (err) {
-      console.warn('Could not draw a showroom card', err);
-      cache.set(spot.key, new THREE.Texture()); // don't retry every frame
+      console.warn('Could not open a 3D model', err);
+      spot.car = { ...spot.car, model: null }; // keep the toy car, don't retry every moment
     } finally {
-      this.pending.delete(job);
+      spot.loading = false;
     }
   }
 
-  private updateTextures() {
-    if (this.pending.size >= 3) return;
-    const cam = this.pose.pos;
-    const near = [...this.spots].sort((a, b) => a.pos.distanceToSquared(cam) - b.pos.distanceToSquared(cam));
-    const keep = new Set(near.slice(0, SHARP_CARDS).map((s) => s.key));
-    for (const [key, tex] of this.sharpCards) {
-      if (keep.has(key)) continue;
-      this.sharpCards.delete(key);
-      const spot = this.spots.find((s) => s.key === key);
-      if (spot) {
-        spot.face.map = this.softCards.get(key) ?? null;
-        spot.face.needsUpdate = true;
-        if (!spot.face.map) spot.face.color.set(0x10141d);
-      }
-      tex.dispose();
+  private async loadPlaque(spot: Spot) {
+    const { key } = spot;
+    if (this.drawing.has(key)) return;
+    this.drawing.add(key);
+    try {
+      const tex = new THREE.CanvasTexture(await drawPlaque(spot.car));
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      if (this.disposed) tex.dispose();
+      else this.plaques.set(key, tex);
+    } finally {
+      this.drawing.delete(key);
     }
-    const next = near.slice(0, SHARP_CARDS).filter((s) => !this.sharpCards.has(s.key)).map((s) => [s, true] as const);
-    const soft = near.slice(SHARP_CARDS).filter((s) => !this.softCards.has(s.key)).map((s) => [s, false] as const);
-    for (const [spot, sharp] of [...next, ...soft].slice(0, 3 - this.pending.size)) void this.loadTexture(spot, sharp);
+  }
+
+  private updateNear() {
+    const cam = this.camera.position;
+    const near = [...this.spots].sort((a, b) => (a.car.id === this.activeId ? -1 : b.car.id === this.activeId ? 1 : a.pos.distanceToSquared(cam) - b.pos.distanceToSquared(cam)));
+    near.forEach((spot, rank) => {
+      if (rank > NEAR_MODELS + 2) this.dropModel(spot);
+      let tex = this.plaques.get(spot.key);
+      if (tex && rank > NEAR_PLAQUES + 6) {
+        tex.dispose();
+        this.plaques.delete(spot.key);
+        tex = undefined;
+      }
+      if (!tex && rank < NEAR_PLAQUES && this.drawing.size < 3) void this.loadPlaque(spot);
+      const { material } = spot.plaque;
+      if (material.map !== (tex ?? null)) {
+        material.map = tex ?? null;
+        material.needsUpdate = true;
+      }
+      spot.plaque.visible = !!tex;
+    });
+    // One at a time: opening a model takes a moment on a phone
+    if (!this.spots.some((s) => s.loading)) {
+      const next = near.slice(0, NEAR_MODELS).find((s) => !s.real && s.car.model?.status === 'ready');
+      if (next) void this.loadModel(next);
+    }
   }
 
   // ---------------------------------------------------------------- camera
@@ -519,6 +486,9 @@ export class ShowroomEngine {
   private changeActive(id: string | null) {
     if (id === this.activeId) return;
     this.activeId = id;
+    if (this.track) this.dressRunner();
+    const spot = this.activeSpot();
+    if (spot && this.mode === 'focus') [spot.spin, spot.push] = [0.3, 0]; // arrive at its best side
     this.events.onActive(id);
   }
 
@@ -529,12 +499,11 @@ export class ShowroomEngine {
   private focusPose(): Pose {
     const spot = this.activeSpot();
     const half = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
-    const forWidth = 1.28 / (half * this.camera.aspect);
-    const forHeight = 2.5 / half;
-    const dist = clamp(Math.max(forWidth, forHeight), 4, ROOM_BETWEEN_ROWS);
-    // Aim low so the card sits above the name plate and buttons.
-    const pos = new THREE.Vector3(spot?.pos.x ?? 0, CARD_Y - 0.2 * dist * half, (spot?.pos.z ?? 0) + dist);
-    return { pos, yaw: 0, pitch: 0 };
+    const dist = clamp(Math.max(1.3 / (half * this.camera.aspect), 2.1 / half), 4, ROOM_BETWEEN_ROWS);
+    const pitch = -0.13;
+    // Look a little below the car so it sits above the name plate and buttons
+    const y = 0.62 + dist * Math.tan(-pitch) - 0.07 * dist * half;
+    return { pos: new THREE.Vector3(spot?.pos.x ?? 0, y, (spot?.pos.z ?? 0) + dist), yaw: 0, pitch };
   }
 
   private overviewPose(): Pose {
@@ -546,7 +515,7 @@ export class ShowroomEngine {
     const farZ = Math.min(0, back + 5) - 1.2;
     const probe = this.camera.clone();
     probe.rotation.set(pitch, 0, 0);
-    const corners = [[-reach, 0, nearZ], [reach, 0, nearZ], [-reach, 3.4, farZ], [reach, 3.4, farZ]].map(([x, y, z]) => new THREE.Vector3(x, y, z));
+    const corners = [[-reach, 0, nearZ], [reach, 0, nearZ], [-reach, 1.4, farZ], [reach, 1.4, farZ]].map(([x, y, z]) => new THREE.Vector3(x, y, z));
     const v = new THREE.Vector3();
     const pose: Pose = { pos: new THREE.Vector3(), yaw: 0, pitch };
     for (let d = 7; d <= 90; d += 0.8) {
@@ -577,8 +546,13 @@ export class ShowroomEngine {
     const from = { pos: this.pose.pos.clone(), yaw: this.pose.yaw, pitch: this.pose.pitch };
     from.yaw = to.yaw + (THREE.MathUtils.euclideanModulo(from.yaw - to.yaw + Math.PI, Math.PI * 2) - Math.PI);
     // Fly over the row in front instead of through it
-    const hop = this.mode === 'focus' && from.pos.y < 3 ? Math.min(3.4, Math.abs(to.pos.z - from.pos.z) * 0.55) : 0;
+    const hop = this.mode === 'focus' && from.pos.y < 3 ? Math.min(2.2, Math.abs(to.pos.z - from.pos.z) * 0.4) : 0;
     this.glide = { from, to, t: 0, duration: this.calm ? 0.01 : duration, lift: hop };
+  }
+
+  private sizeFloor() {
+    const box = this.canvas.parentElement ?? this.canvas;
+    this.floor?.resize(box.clientWidth, box.clientHeight, this.mirrorQuality * Math.min(this.pixelRatio, 1.5));
   }
 
   private resize() {
@@ -587,6 +561,7 @@ export class ShowroomEngine {
     const h = box.clientHeight;
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
+    this.sizeFloor();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     if (this.mode !== 'walk') this.goTo(this.targetPose(), 0.3);
@@ -603,7 +578,7 @@ export class ShowroomEngine {
       const dx = p.x - pos.x;
       const dz = p.z - pos.z;
       const d = Math.hypot(dx, dz);
-      const min = 1.6;
+      const min = 2.05;
       if (d < min) {
         p.x = pos.x + (d ? dx / d : 0) * min;
         p.z = pos.z + (d ? dz / d : 1) * min;
@@ -665,12 +640,16 @@ export class ShowroomEngine {
         this.camera.position.z += this.pan.y;
       }
       this.camera.rotation.set(this.pose.pitch, this.pose.yaw, 0);
-      this.fog.density += ((this.mode === 'overview' ? 0.006 : FOG) - this.fog.density) * Math.min(1, dt * 4);
+      const { look } = this;
+      const above = this.camera.position.y > look.height - 0.6;
+      this.fog.density = above ? look.hazeDensity * 0.25 : look.hazeDensity;
+      this.floor?.setHaze(this.fog.density);
+      if (this.parts) this.parts.ceiling.visible = !above;
 
       this.animate(dt);
-      if (now > this.nextTextureCheck) {
-        this.nextTextureCheck = now + 200;
-        this.updateTextures();
+      if (now > this.nextNearCheck) {
+        this.nextNearCheck = now + 200;
+        this.updateNear();
       }
       this.renderOnce();
     } catch (err) {
@@ -680,60 +659,51 @@ export class ShowroomEngine {
   }
 
   private animate(dt: number) {
-    if (this.sign) this.sign.visible = this.mode !== 'overview'; // the menu covers it there
     const active = this.activeSpot();
-    const walkMirrorRange = 15 ** 2;
+    const m = new THREE.Matrix4();
     this.spots.forEach((s, i) => {
-      const on = s === active;
-      const sway = this.calm ? 0 : Math.sin(this.time * 0.8 + i * 0.9) * (on ? 0.26 : 0.16);
-      let turn = sway;
-      if (this.mode === 'walk') {
-        // Cards turn to face someone walking around them
-        const look = Math.atan2(this.pose.pos.x - s.pos.x, this.pose.pos.z - s.pos.z);
-        turn += look;
+      if (!this.calm) s.spin += TURN_SPEED * dt;
+      s.spin += s.push * dt;
+      s.push *= Math.exp(-dt * 2.2);
+      s.rig.rotation.y = s.spin;
+      if (s.pop < 1) {
+        s.pop = Math.min(1, s.pop + dt / 0.6);
+        const k = this.calm ? 1 : 1 + 0.35 * Math.sin(s.pop * Math.PI) * (1 - s.pop);
+        s.real?.object.scale.setScalar(k);
       }
-      const delta = THREE.MathUtils.euclideanModulo(turn - s.card.rotation.y + Math.PI, Math.PI * 2) - Math.PI;
-      s.card.rotation.y += delta * Math.min(1, dt * 5);
-      s.card.rotation.x = -0.05;
-      const bob = on && !this.calm ? Math.sin(this.time * 1.7) * 0.04 : 0;
-      s.card.position.y = CARD_Y + bob;
-      s.mirror.rotation.y = s.card.rotation.y;
-      s.mirror.position.y = -CARD_Y - bob;
-      const d = s.pos.distanceToSquared(this.camera.position);
-      s.mirror.visible = d < walkMirrorRange && this.camera.position.y < 6;
+      this.discs?.setMatrixAt(i, m.makeRotationY(s.spin).setPosition(s.pos.x, STAND_H, s.pos.z));
+      s.scan.visible = s.car.model?.status === 'building';
+      if (s.scan.visible) s.scan.position.y = STAND_H + 0.55 + (this.calm ? 0 : Math.sin(this.time * 1.8) * 0.5);
     });
-
-    if (this.discs) {
-      const m = new THREE.Matrix4();
-      const angle = this.calm ? 0 : this.time * 0.35;
-      this.spots.forEach((s, i) => this.discs!.setMatrixAt(i, m.makeRotationY(angle).setPosition(s.pos.x, 0.425, s.pos.z)));
-      this.discs.instanceMatrix.needsUpdate = true;
-    }
+    if (this.discs) this.discs.instanceMatrix.needsUpdate = true;
 
     if (active) {
-      if (this.shimmer.parent !== active.card) active.card.add(this.shimmer);
-      this.shimmer.visible = this.mode !== 'overview';
-      this.shimmer.material.uniforms.time.value = this.calm ? 0 : this.time;
-      this.shimmer.material.uniforms.tilt.value = active.card.rotation.y;
-      this.keyLight.position.lerp(new THREE.Vector3(active.pos.x, 3.2, active.pos.z + 2.2), Math.min(1, dt * 5));
-      this.keyLight.color.lerp(new THREE.Color(glowColor(active.car.colorHex)), Math.min(1, dt * 5));
-      this.keyLight.intensity = 26;
+      const dark = this.look.light === 'dark';
+      this.keyLight.position.lerp(new THREE.Vector3(active.pos.x - 1.4, 3, active.pos.z + 2.4), Math.min(1, dt * 5));
+      this.keyLight.intensity = dark ? 12 : 3;
     } else this.keyLight.intensity = 0;
 
-    if (this.track) this.runner.position.copy(this.track.getPointAt(this.calm ? 0.2 : (this.time * 0.13) % 1)).y += 0.05;
+    if (this.track && this.runner.children.length) {
+      const { length } = this.track;
+      place(this.runner, this.track.at(this.calm ? length * 0.2 : (this.time * 5.5) % (length * 1.35)), 0, 0);
+      this.runner.visible = this.calm || (this.time * 5.5) % (length * 1.35) < length;
+    }
   }
 
   /** Lowers the resolution a notch if this phone cannot keep up. */
   private adaptQuality(real: number) {
     if (real > 0.25) return; // tab was in the background
     this.slowFrames = clamp(this.slowFrames + (real > 1 / 34 ? 1 : -0.5), 0, 60);
-    if (this.slowFrames >= 45 && this.pixelRatio > 1) {
+    if (this.slowFrames < 45) return;
+    this.slowFrames = 0;
+    if (this.mirrorQuality > 0.3) this.mirrorQuality -= 0.15;
+    else if (this.pixelRatio > 1) {
       this.pixelRatio = Math.max(1, this.pixelRatio - 0.35);
       this.renderer.setPixelRatio(this.pixelRatio);
       const box = this.canvas.parentElement ?? this.canvas;
       this.renderer.setSize(box.clientWidth, box.clientHeight, false);
-      this.slowFrames = 0;
-    }
+    } else return;
+    this.sizeFloor();
   }
 
   // ---------------------------------------------------------------- input
@@ -741,15 +711,16 @@ export class ShowroomEngine {
   private bindInput() {
     const { signal } = this.abort;
     let id: number | null = null;
-    let start = { x: 0, y: 0, t: 0 };
+    let start = 0;
     let last = { x: 0, y: 0 };
     let travelled = 0;
+    let lastMove = 0;
 
     this.canvas.addEventListener('pointerdown', (e) => {
       if (id !== null) return;
       id = e.pointerId;
       this.canvas.setPointerCapture(e.pointerId);
-      start = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+      start = e.timeStamp;
       last = { x: e.clientX, y: e.clientY };
       travelled = 0;
     }, { signal });
@@ -769,21 +740,24 @@ export class ShowroomEngine {
         const depth = this.layout.front - this.layout.back;
         this.pan.x = clamp(this.pan.x - dx * k, -this.layout.halfWidth, this.layout.halfWidth);
         this.pan.y = clamp(this.pan.y - dy * k, -depth / 2, depth / 2);
+      } else if (this.mode === 'focus') {
+        const spot = this.activeSpot();
+        if (spot) {
+          // Turn the stand by hand; it keeps coasting when let go
+          spot.spin += dx * 0.011;
+          spot.push = clamp((dx * 0.011) / Math.max(0.008, (e.timeStamp - lastMove) / 1000), -9, 9);
+        }
       }
+      lastMove = e.timeStamp;
     }, { signal });
 
     const end = (e: PointerEvent) => {
-      if (e.pointerId !== id) return;
-      id = null;
-      if (e.type === 'pointercancel') return;
-      const dx = e.clientX - start.x;
-      const dy = e.clientY - start.y;
-      if (travelled >= 10 && this.mode === 'focus' && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.2) this.step(dx < 0 ? 1 : -1);
+      if (e.pointerId === id) id = null;
     };
     // Taps wait for "click": opening the sheet on pointerup would let the same
     // touch's click land on the sheet's backdrop and close it again.
     this.canvas.addEventListener('click', (e) => {
-      if (travelled < 10 && e.timeStamp - start.t < 700) this.tap(e.clientX, e.clientY);
+      if (travelled < 10 && e.timeStamp - start < 700) this.tap(e.clientX, e.clientY);
     }, { signal });
     this.canvas.addEventListener('pointerup', end, { signal });
     this.canvas.addEventListener('pointercancel', end, { signal });
@@ -812,6 +786,3 @@ export class ShowroomEngine {
     } else this.setActive(id);
   }
 }
-
-const COLUMN_OFFSET = 1.7; // puts the loop between two columns of cars
-const ROOM_BETWEEN_ROWS = 6.3;

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CarSheet } from './components/CarSheet';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Collection } from './components/Collection';
 import { Icon } from './components/Icon';
 import { ScanFlow } from './components/ScanFlow';
@@ -7,12 +8,15 @@ import { Settings } from './components/Settings';
 import { Showreel } from './components/Showreel';
 import { Showroom } from './components/Showroom';
 import { configureAudio, unlockAudio } from './lib/audio';
-import { DEFAULT_PREFS, keepStorage, loadCars, loadPrefs, putCar, removeCars, savePrefs, seedOnce } from './lib/db';
+import { checkBuilder, connectBuilder, resumeBuilds, saveCarPatch, startBuild } from './lib/builder';
+import { DEFAULT_PREFS, editCar, keepStorage, loadCars, loadPrefs, putCar, removeCars, savePrefs, seedOnce } from './lib/db';
 import { makeStarterCars } from './lib/starters';
 import type { Car, Prefs } from './lib/types';
 
+const Race = lazy(() => import('./components/Race'));
+
 type Tab = 'showroom' | 'collection';
-type Screen = { kind: 'scan' } | { kind: 'edit'; id: string } | { kind: 'reel'; id: string; fresh: boolean } | null;
+type Screen = { kind: 'scan' } | { kind: 'edit'; id: string } | { kind: 'reel'; id: string; fresh: boolean } | { kind: 'race'; id: string } | null;
 
 export default function App() {
   const [cars, setCars] = useState<Car[] | null>(null);
@@ -26,6 +30,9 @@ export default function App() {
 
   const reload = useCallback(async () => setCars(await loadCars()), []);
 
+  // The 3D builder saves by itself; this keeps what is on screen in step.
+  useEffect(() => connectBuilder((id, patch) => setCars((all) => all?.map((c) => (c.id === id ? { ...c, ...patch } : c)) ?? null)), []);
+
   useEffect(() => {
     void (async () => {
       try {
@@ -33,7 +40,10 @@ export default function App() {
         setPrefs(saved);
         configureAudio(saved);
         await seedOnce(makeStarterCars);
-        await reload();
+        const all = await loadCars();
+        setCars(all);
+        resumeBuilds(all);
+        void checkBuilder();
       } catch (err) {
         console.error(err);
         setStorageError(true);
@@ -54,8 +64,8 @@ export default function App() {
     void savePrefs(next).catch(console.error);
   }, []);
 
-  const saveCar = async (car: Car) => {
-    await putCar(car);
+  const saveCar = async (car: Car, isNew: boolean) => {
+    await (isNew ? putCar(car) : editCar(car));
     void keepStorage();
     await reload();
   };
@@ -71,7 +81,30 @@ export default function App() {
   const editing = screen?.kind === 'edit' ? find(screen.id) : null;
   const starring = screen?.kind === 'reel' ? find(screen.id) : null;
   const starters = useMemo(() => cars?.filter((c) => c.isStarter) ?? [], [cars]);
+  const racing = screen?.kind === 'race' ? find(screen.id) : null;
   const covered = screen !== null || settings;
+
+  // Take a studio picture of each 3D car that has none yet, one at a time
+  const noPictures = useRef(false);
+  useEffect(() => {
+    const car = cars?.find((c) => !c.picture);
+    if (!car || covered || noPictures.current) return;
+    let stale = false;
+    const t = setTimeout(async () => {
+      try {
+        const { renderPicture } = await import('./three/picture');
+        const picture = stale ? null : await renderPicture(car);
+        if (picture && !stale) await saveCarPatch(car.id, { picture });
+      } catch (err) {
+        console.warn('No studio pictures on this phone', err);
+        noPictures.current = true;
+      }
+    }, 500);
+    return () => {
+      stale = true;
+      clearTimeout(t);
+    };
+  }, [cars, covered]);
 
   if (!cars) return <div className="grid h-full place-items-center font-display text-2xl text-muted">Opening the garage…</div>;
 
@@ -79,7 +112,7 @@ export default function App() {
     <div className="flex h-full flex-col">
       <main className="relative min-h-0 flex-1">
         <div className={tab === 'showroom' ? 'absolute inset-0' : 'hidden'}>
-          <Showroom cars={cars} paused={tab !== 'showroom' || covered} focusId={focusId} onOpen={setOpenId} onSettings={() => setSettings(true)} onScan={() => setScreen({ kind: 'scan' })} />
+          <Showroom cars={cars} paused={tab !== 'showroom' || covered} focusId={focusId} room={prefs.room} onRoom={(room) => changePrefs({ ...prefs, room })} onRace={(id) => setScreen({ kind: 'race', id })} onOpen={setOpenId} onSettings={() => setSettings(true)} onScan={() => setScreen({ kind: 'scan' })} />
         </div>
         {tab === 'collection' && (
           <Collection
@@ -112,6 +145,7 @@ export default function App() {
           car={openCar}
           onClose={() => setOpenId(null)}
           onReel={() => setScreen({ kind: 'reel', id: openCar.id, fresh: false })}
+          onRace={() => setScreen({ kind: 'race', id: openCar.id })}
           onEdit={() => setScreen({ kind: 'edit', id: openCar.id })}
           onDelete={() => void deleteCars([openCar.id])}
           onChanged={() => void reload()}
@@ -133,8 +167,9 @@ export default function App() {
           editing={editing}
           onClose={() => setScreen(null)}
           onSave={async (car) => {
-            await saveCar(car);
+            await saveCar(car, !editing);
             if (editing) return setScreen(null);
+            void startBuild(car).catch(console.error);
             setFocusId(car.id);
             setOpenId(null);
             setTab('showroom');
@@ -143,8 +178,27 @@ export default function App() {
         />
       )}
       {starring && screen?.kind === 'reel' && (
-        <Showreel car={starring} fresh={screen.fresh} sound={prefs.sound} onSound={(sound) => changePrefs({ ...prefs, sound })} onClose={() => setScreen(null)} />
+        <Showreel car={starring} room={prefs.room} fresh={screen.fresh} sound={prefs.sound} onSound={(sound) => changePrefs({ ...prefs, sound })} onClose={() => setScreen(null)} />
       )}
+      {racing && (
+        <ErrorBoundary fallback={<NoRace onClose={() => setScreen(null)} />}>
+          <Suspense fallback={<div className="fixed inset-0 z-50 grid place-items-center bg-asphalt font-display text-2xl text-muted">Building the track…</div>}>
+            <Race car={racing} cars={cars} room={prefs.room} onClose={() => setScreen(null)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+    </div>
+  );
+}
+
+function NoRace({ onClose }: { onClose: () => void }) {
+  return (
+    <div role="alertdialog" aria-label="Race" className="fixed inset-0 z-50 grid content-center justify-items-center gap-4 bg-asphalt px-6 text-center">
+      <p className="font-display text-3xl">The race track could not open</p>
+      <p className="text-muted">This phone could not start 3D graphics. Close other apps and try again.</p>
+      <button className="btn track-slab" onClick={onClose}>
+        Back to the garage
+      </button>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { canBuild, saveCarPatch, startBuild, useBuilderOn, useProgress } from '../lib/builder';
 import { setVideo } from '../lib/db';
-import { blobUrl } from '../lib/images';
+import { carImage } from '../lib/images';
 import type { Car } from '../lib/types';
 import { Icon } from './Icon';
 import { ConfirmButton, RarityBadge, Sheet, StatBars } from './ui';
@@ -11,16 +12,17 @@ interface Props {
   car: Car;
   onClose: () => void;
   onReel: () => void;
+  onRace: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onChanged: () => void;
   onShowroom?: () => void;
 }
 
-export function CarSheet({ car, onClose, onReel, onEdit, onDelete, onChanged, onShowroom }: Props) {
+export function CarSheet({ car, onClose, onReel, onRace, onEdit, onDelete, onChanged, onShowroom }: Props) {
   return (
     <Sheet title={car.name} onClose={onClose}>
-      <img src={blobUrl(car.photo)} alt={car.name} className="aspect-[4/3] w-full rounded-2xl object-cover" />
+      <img src={carImage(car)} alt={car.name} className="aspect-[4/3] w-full rounded-2xl object-cover" />
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
         <RarityBadge rarity={car.rarity} />
         {car.year && <span className="font-bold">{car.year}</span>}
@@ -29,6 +31,10 @@ export function CarSheet({ car, onClose, onReel, onEdit, onDelete, onChanged, on
       <button className="btn track-slab mt-4 min-h-16 w-full font-display text-2xl font-normal" onClick={onReel}>
         <Icon name="play" size={26} /> Watch Showreel
       </button>
+      <button className="btn btn-quiet mt-2 min-h-14 w-full font-display text-xl font-normal" onClick={onRace}>
+        <Icon name="flag" /> Race the loop
+      </button>
+      <RealModel car={car} />
       <div className="mt-5">
         <StatBars stats={car.stats} />
       </div>
@@ -47,6 +53,44 @@ export function CarSheet({ car, onClose, onReel, onEdit, onDelete, onChanged, on
       </div>
       <ProVideo car={car} onChanged={onChanged} />
     </Sheet>
+  );
+}
+
+/** Where the real 3D model of this car stands. */
+function RealModel({ car }: { car: Car }) {
+  const on = useBuilderOn();
+  const progress = useProgress(car.id);
+  const { model } = car;
+  if (model?.status === 'building') {
+    return (
+      <div role="status" className="mt-4 rounded-2xl bg-raised p-4">
+        <p className="font-bold">Building the real 3D model… {progress}%</p>
+        <div className="mt-2 h-3 overflow-hidden rounded-md bg-asphalt/80">
+          <div className="track-slab h-full transition-[width] duration-1000" style={{ width: `${Math.max(4, progress)}%` }} />
+        </div>
+        <p className="mt-2 text-muted">This takes a few minutes. You can keep playing.</p>
+      </div>
+    );
+  }
+  if (model?.status === 'ready') {
+    return (
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        {model.message && <p className="col-span-2 rounded-xl bg-raised p-3">{model.message}</p>}
+        <button className="btn btn-quiet" onClick={() => void saveCarPatch(car.id, { model: { ...model, flip: !model.flip }, picture: null }).catch(console.error)}>
+          <Icon name="turn" size={20} /> Turn it round
+        </button>
+        {on && canBuild(car) && <ConfirmButton label={<><Icon name="cube" size={20} /> Build again</>} confirmLabel="Uses credit. Sure?" onConfirm={() => void startBuild(car).catch(console.error)} />}
+      </div>
+    );
+  }
+  if (!canBuild(car) || (!on && !model)) return null;
+  return (
+    <div className="mt-2">
+      {model?.message && <p className="mb-2 rounded-xl bg-raised p-3">{model.message}</p>}
+      <button className="btn btn-quiet w-full" onClick={() => void startBuild(car).catch(console.error)}>
+        <Icon name="cube" /> {model ? 'Try the 3D model again' : 'Build the real 3D model'}
+      </button>
+    </div>
   );
 }
 
@@ -69,7 +113,7 @@ function ProVideo({ car, onChanged }: { car: Car; onChanged: () => void }) {
     if (file && file.size > MAX_VIDEO_MB * 1024 * 1024) return setNote(`That video is too big. The limit is ${MAX_VIDEO_MB} MB.`);
     setBusy(true);
     try {
-      await setVideo(car, file);
+      await setVideo(car.id, file);
       setNote(file ? 'Video attached. The showreel will play it now.' : 'Video removed.');
       onChanged();
     } catch (err) {

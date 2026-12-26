@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { blobUrl, glowColor } from '../lib/images';
+import { carImage, glowColor } from '../lib/images';
 import type { Car } from '../lib/types';
 import { Icon } from './Icon';
 import { EmptyGarage } from './Showroom';
@@ -36,7 +36,7 @@ export function FlatShowroom({ cars, focusId, onOpen, onSettings, onScan }: Prop
               return (
                 <button key={car.id} data-id={car.id} onClick={() => onOpen(car.id)} className="grid w-[min(76vw,340px)] shrink-0 snap-center justify-items-center">
                   <span className="w-full overflow-hidden rounded-xl border-4 bg-panel" style={{ borderColor: glow, boxShadow: `0 0 34px ${glow}66` }}>
-                    <img src={blobUrl(car.photo)} alt="" className="aspect-[4/3] w-full object-cover" />
+                    <img src={carImage(car)} alt="" className="aspect-[4/3] w-full object-cover" />
                     <span className="block px-3 pt-2 font-display text-2xl leading-tight">{car.name}</span>
                     <span className="block pb-3 text-muted">{[car.year, car.rarity].filter(Boolean).join(', ')}</span>
                   </span>

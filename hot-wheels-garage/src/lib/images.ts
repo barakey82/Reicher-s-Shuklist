@@ -89,6 +89,9 @@ export async function guessColor(photo: Blob): Promise<string> {
   }
 }
 
+/** The studio picture of the 3D car; the raw photo only until there is one. */
+export const carImage = (car: { picture: Blob | null; photo: Blob }) => blobUrl(car.picture ?? car.photo);
+
 const urls = new WeakMap<Blob, string>();
 
 /** One stable object URL per blob, for as long as the app is open. */

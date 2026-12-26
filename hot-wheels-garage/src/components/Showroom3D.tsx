@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import type { Car } from '../lib/types';
+import type { Car, RoomStyle } from '../lib/types';
 import { ShowroomEngine, type ViewMode } from '../three/ShowroomEngine';
 
 interface Props {
   cars: Car[];
+  room: RoomStyle;
   paused: boolean;
   engineRef: RefObject<ShowroomEngine | null>;
   onReady: () => void;
@@ -12,10 +13,11 @@ interface Props {
   onOpen: (id: string) => void;
 }
 
-export default function Showroom3D({ cars, paused, engineRef, ...events }: Props) {
+export default function Showroom3D({ cars, room, paused, engineRef, ...events }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(events);
   latest.current = events;
+  const firstRoom = useRef(room);
   const [, setFatal] = useState();
 
   useEffect(() => {
@@ -24,7 +26,7 @@ export default function Showroom3D({ cars, paused, engineRef, ...events }: Props
     canvas.className = 'block h-full w-full touch-none';
     host.current!.append(canvas);
     // Throws without WebGL; the error boundary then shows the 2D showroom.
-    const engine = new ShowroomEngine(canvas, {
+    const engine = new ShowroomEngine(canvas, firstRoom.current, {
       onActive: (id) => latest.current.onActive(id),
       onMode: (mode) => latest.current.onMode(mode),
       onOpen: (id) => latest.current.onOpen(id),
@@ -42,6 +44,7 @@ export default function Showroom3D({ cars, paused, engineRef, ...events }: Props
     };
   }, [engineRef]);
 
+  useEffect(() => engineRef.current?.setRoom(room), [room, engineRef]);
   useEffect(() => engineRef.current?.setCars(cars), [cars, engineRef]);
   useEffect(() => engineRef.current?.setRunning(!paused), [paused, engineRef]);
 

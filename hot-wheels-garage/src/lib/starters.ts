@@ -86,7 +86,7 @@ async function rasterise(svg: string): Promise<Blob> {
 export const placeholderArt = (color: string) => rasterise(scene(color, camaro(color, '#ffffff')));
 
 export async function makeStarterCars(): Promise<Car[]> {
-  const base = { basePhoto: null, hasVideo: false, isStarter: true, updatedAt: 1 };
+  const base = { basePhoto: null, photoKind: 'drawn' as const, picture: null, model: null, hasVideo: false, isStarter: true, updatedAt: 1 };
   return [
     {
       ...base,
@@ -97,6 +97,8 @@ export async function makeStarterCars(): Promise<Car[]> {
       series: 'Hot Wheels Original',
       rarity: 'Mainline',
       colorHex: '#2fae4a',
+      accentHex: '#d9dde4',
+      bodyType: 'hotrod',
       funFact: 'One engine was not enough, so this one has two! In 2001 a real, full-size Twin Mill that actually drives was built.',
       stats: { speed: 94, style: 96, stunt: 78 },
       aiVideoPrompt: 'Cinematic low-angle shot of a metallic green Twin Mill with two chrome engines in its hood, launching off a glowing orange track loop at night, neon reflections, slow motion sparks.',
@@ -111,6 +113,8 @@ export async function makeStarterCars(): Promise<Car[]> {
       series: 'First Editions',
       rarity: 'Mainline',
       colorHex: '#f0451f',
+      accentHex: '#ffcf33',
+      bodyType: 'hotrod',
       funFact: 'That grille is a giant metal skull! Designer Larry Wood dreamed up this wild hot rod, and a life-size one was built too.',
       stats: { speed: 86, style: 99, stunt: 90 },
       aiVideoPrompt: 'Cinematic tracking shot of a red-orange Bone Shaker hot rod with a chrome skull grille and yellow flames, thundering through a dark desert canyon at sunset, dust and embers flying.',
@@ -125,6 +129,8 @@ export async function makeStarterCars(): Promise<Car[]> {
       series: 'Original Sweet 16',
       rarity: 'Mainline',
       colorHex: '#1f6bff',
+      accentHex: '#ffffff',
+      bodyType: 'muscle',
       funFact: 'This is one of the very first 16 Hot Wheels cars ever made, way back in 1968. Collectors call them the Sweet 16!',
       stats: { speed: 91, style: 93, stunt: 72 },
       aiVideoPrompt: 'Cinematic close-up of a bright blue 1960s Custom Camaro with a white racing stripe and redline wheels, burning rubber on a wet neon-lit city street, camera sweeping around it.',

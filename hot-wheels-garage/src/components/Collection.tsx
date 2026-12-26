@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { blobUrl, glowColor } from '../lib/images';
+import { carImage, glowColor } from '../lib/images';
 import { RARITIES, type Car, type Rarity } from '../lib/types';
 import { Icon } from './Icon';
 import { ConfirmButton, RarityBadge } from './ui';
@@ -71,7 +71,7 @@ export function Collection({ cars, starters, onOpen, onSettings, onScan, onRemov
             {shown.map((car) => (
               <li key={car.id}>
                 <button onClick={() => onOpen(car.id)} className="flex h-full w-full flex-col overflow-hidden rounded-2xl bg-panel text-left active:scale-[.98]">
-                  <img src={blobUrl(car.photo)} alt="" loading="lazy" className="aspect-[4/3] w-full object-cover" />
+                  <img src={carImage(car)} alt="" loading="lazy" className="aspect-[4/3] w-full object-cover" />
                   <span className="h-1.5 w-full shrink-0" style={{ background: glowColor(car.colorHex) }} />
                   <span className="flex flex-1 flex-col gap-1.5 p-3">
                     <span className="line-clamp-2 font-display text-lg leading-tight break-words">{car.name}</span>

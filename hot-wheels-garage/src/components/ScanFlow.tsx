@@ -5,7 +5,7 @@ import { unlockAudio } from '../lib/audio';
 import { blobUrl, compressPhoto, guessColor } from '../lib/images';
 import { useOverlay } from '../lib/overlays';
 import { placeholderArt } from '../lib/starters';
-import { RARITIES, type Car, type CarDetails } from '../lib/types';
+import { BODY_LABELS, BODY_TYPES, RARITIES, type Car, type CarDetails } from '../lib/types';
 import { Icon } from './Icon';
 import { STATS } from './ui';
 
@@ -18,7 +18,7 @@ interface Props {
 type Step = 'photos' | 'scanning' | 'review';
 
 const newId = () => crypto.randomUUID?.() ?? `car-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-const BLANK: CarDetails = { name: '', year: '', series: '', rarity: 'Mainline', colorHex: DEFAULT_COLOR, funFact: '', stats: { speed: 70, style: 70, stunt: 70 }, aiVideoPrompt: '' };
+const BLANK: CarDetails = { name: '', year: '', series: '', rarity: 'Mainline', colorHex: DEFAULT_COLOR, accentHex: '#f2f5fb', bodyType: 'street', funFact: '', stats: { speed: 70, style: 70, stunt: 70 }, aiVideoPrompt: '' };
 
 export function ScanFlow({ editing, onClose, onSave }: Props) {
   const [step, setStep] = useState<Step>(editing ? 'review' : 'photos');
@@ -83,6 +83,9 @@ export function ScanFlow({ editing, onClose, onSave }: Props) {
         id: editing?.id ?? newId(),
         photo: carPhoto ?? basePhoto ?? (await placeholderArt(clean.colorHex)),
         basePhoto,
+        photoKind: editing && carPhoto === editing.photo ? editing.photoKind : carPhoto ? 'car' : basePhoto ? 'base' : 'drawn',
+        picture: null,
+        model: null,
         hasVideo: editing?.hasVideo ?? false,
         isStarter: editing?.isStarter ?? false,
         createdAt: editing?.createdAt ?? now,
@@ -118,7 +121,7 @@ export function ScanFlow({ editing, onClose, onSave }: Props) {
               </div>
             )}
             <div className="mx-auto grid max-w-lg gap-4">
-              <PhotoSlot title="Car photo" hint="Side or top view, close up in good light. This is the picture in your showroom." photo={carPhoto} onPhoto={setCarPhoto} main />
+              <PhotoSlot title="Car photo" hint="Best from the side: the whole car, close up, in good light. It gets built in 3D from this photo." photo={carPhoto} onPhoto={setCarPhoto} main />
               <PhotoSlot title="Underside photo" hint="Optional. The tiny writing on the base helps find the exact name." photo={basePhoto} onPhoto={setBasePhoto} />
             </div>
           </div>
@@ -150,7 +153,7 @@ export function ScanFlow({ editing, onClose, onSave }: Props) {
               <ReviewFields details={details} onChange={setDetails} photo={carPhoto ?? basePhoto} fromAi={fromAi} />
               {editing && (
                 <div className="mt-6 grid gap-4">
-                  <PhotoSlot title="Car photo" hint="The picture in your showroom." photo={carPhoto} onPhoto={(p) => p && setCarPhoto(p)} required main />
+                  <PhotoSlot title="Car photo" hint="Used to build the 3D model." photo={carPhoto} onPhoto={(p) => p && setCarPhoto(p)} required main />
                   <PhotoSlot title="Underside photo" hint="Optional." photo={basePhoto} onPhoto={setBasePhoto} />
                 </div>
               )}
@@ -271,7 +274,7 @@ function ReviewFields({ details, onChange, photo, fromAi }: { details: CarDetail
           <input className="field" value={details.series} onChange={(e) => set({ series: e.target.value })} maxLength={60} autoComplete="off" placeholder="HW J-Imports" />
         </Field>
       </div>
-      <div className="grid grid-cols-[1fr_6.5rem] gap-3">
+      <div className="grid grid-cols-2 gap-3">
         <Field label="Rarity">
           <select className="field" value={details.rarity} onChange={(e) => set({ rarity: e.target.value as CarDetails['rarity'] })}>
             {RARITIES.map((r) => (
@@ -279,8 +282,20 @@ function ReviewFields({ details, onChange, photo, fromAi }: { details: CarDetail
             ))}
           </select>
         </Field>
-        <Field label="Color">
+        <Field label="Shape">
+          <select className="field" value={details.bodyType} onChange={(e) => set({ bodyType: e.target.value as CarDetails['bodyType'] })}>
+            {BODY_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {BODY_LABELS[t]}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Main color">
           <input type="color" className="field p-1.5" value={details.colorHex} onChange={(e) => set({ colorHex: e.target.value })} />
+        </Field>
+        <Field label="Stripe color">
+          <input type="color" className="field p-1.5" value={details.accentHex} onChange={(e) => set({ accentHex: e.target.value })} />
         </Field>
       </div>
       <div>
