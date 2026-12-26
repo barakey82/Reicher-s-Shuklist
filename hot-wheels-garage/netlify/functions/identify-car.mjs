@@ -4,9 +4,18 @@ const API_ROOT = 'https://generativelanguage.googleapis.com/v1beta/models';
 const DEFAULT_MODEL = 'gemini-helium';
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
-// Netlify stops a synchronous function at 60 s; always answer before that.
-const TOTAL_BUDGET_MS = 50_000;
-const ATTEMPT_MS = 28_000;
+// The live site was seen cutting this function off at about 30 s, so always
+// answer before that. If the main model has not replied after HEDGE_MS, the
+// fallback starts alongside it and the first good answer wins.
+const TOTAL_BUDGET_MS = 25_000;
+const HEDGE_MS = 7_000;
+
+// Tried in order on one model, moving on only if it rejects the settings (400).
+const SETTINGS = [
+  { thinkingConfig: { thinkingLevel: 'MINIMAL' }, schema: true },
+  { thinkingConfig: { thinkingLevel: 'LOW' }, schema: true },
+  { schema: false },
+];
 
 const MAX_IMAGE_CHARS = 2_500_000; // ~1.8 MB each; the app sends ~0.2 MB
 const MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -63,7 +72,7 @@ const RESPONSE_SCHEMA = {
 
 const json = (status, body) =>
   Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
-const fail = (status, code, message) => json(status, { error: code, message });
+const fail = (status, code, message, tries) => json(status, { error: code, message, tries });
 
 function readImage(value) {
   if (value == null) return null;
@@ -95,18 +104,16 @@ export function parseReply(payload) {
   }
 }
 
-async function callGemini({ model, apiKey, parts, strict, timeoutMs }) {
+async function callGemini({ model, apiKey, parts, settings, signal }) {
   const generationConfig = { responseMimeType: 'application/json' };
-  if (strict) {
-    generationConfig.responseJsonSchema = RESPONSE_SCHEMA;
-    generationConfig.thinkingConfig = { thinkingLevel: 'LOW' };
-  }
+  if (settings.schema) generationConfig.responseJsonSchema = RESPONSE_SCHEMA;
+  if (settings.thinkingConfig) generationConfig.thinkingConfig = settings.thinkingConfig;
   const res = await fetch(`${API_ROOT}/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST',
     // Header, not ?key=, so the key can never end up in a logged URL.
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig }),
-    signal: AbortSignal.timeout(timeoutMs),
+    signal,
   });
   if (!res.ok) {
     const detail = (await res.text().catch(() => '')).slice(0, 400);
@@ -116,6 +123,61 @@ async function callGemini({ model, apiKey, parts, strict, timeoutMs }) {
   const car = parseReply(await res.json());
   if (!car) console.error(`Gemini ${model} returned no usable JSON`);
   return { status: 200, car };
+}
+
+/** Asks one model, logging each try (model, status, time) in `attempts`. */
+async function askModel({ model, apiKey, parts, signal, attempts }) {
+  let result = { status: 0 };
+  for (const settings of SETTINGS) {
+    const started = Date.now();
+    try {
+      result = await callGemini({ model, apiKey, parts, settings, signal });
+    } catch (err) {
+      if (!signal.aborted) console.error(`Gemini ${model} failed: ${err?.name ?? 'Error'}`);
+      result = { status: 504 };
+    }
+    result.badKey ||= result.status === 401 || result.status === 403;
+    attempts.push({ model, status: result.status, ms: Date.now() - started });
+    if (result.status !== 400 || result.badKey) break;
+  }
+  return result;
+}
+
+/** Resolves with the first usable answer, or with every failure. */
+function raceModels({ models, apiKey, parts, attempts }) {
+  const controller = new AbortController();
+  return new Promise((resolve) => {
+    const failures = [];
+    let next = 0;
+    let running = 0;
+    let done = false;
+    let hedge;
+    const deadline = setTimeout(() => finish({ failures: [...failures, { status: 504 }] }), TOTAL_BUDGET_MS);
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(deadline);
+      clearTimeout(hedge);
+      resolve(value);
+      controller.abort();
+    };
+    const start = async () => {
+      clearTimeout(hedge);
+      if (done || next >= models.length) return;
+      const model = models[next++];
+      running++;
+      if (next < models.length) hedge = setTimeout(start, HEDGE_MS);
+      const result = await askModel({ model, apiKey, parts, signal: controller.signal, attempts });
+      running--;
+      if (done) return;
+      if (result.car) return finish({ car: result.car });
+      failures.push(result);
+      if (result.badKey) return finish({ failures });
+      if (next < models.length) start();
+      else if (!running) finish({ failures });
+    };
+    start();
+  });
 }
 
 export default async (req) => {
@@ -153,30 +215,16 @@ export default async (req) => {
   const parts = buildParts(carPhoto, basePhoto);
   const primary = process.env.GEMINI_MODEL || DEFAULT_MODEL;
   const models = [...new Set([primary, FALLBACK_MODEL])];
-  const deadline = now + TOTAL_BUDGET_MS;
-  let lastStatus = 0;
+  const attempts = [];
+  const { car, failures = [] } = await raceModels({ models, apiKey, parts, attempts });
+  const tries = [...attempts]; // cancelled calls may still report in later
+  if (car) return json(200, { car: normalizeCarDetails(car), tries });
 
-  for (const model of models) {
-    // Second pass drops the optional settings, in case a model rejects them.
-    for (const strict of [true, false]) {
-      const left = deadline - Date.now();
-      if (left < 4_000) break;
-      try {
-        const result = await callGemini({ model, apiKey, parts, strict, timeoutMs: Math.min(ATTEMPT_MS, left) });
-        lastStatus = result.status;
-        if (result.car) return json(200, { car: normalizeCarDetails(result.car) });
-        if (result.badKey || result.status === 401 || result.status === 403) {
-          return fail(502, 'bad_key', 'The scanner key is not working. Ask a grown-up to check it.');
-        }
-        if (result.status !== 400) break; // only a 400 is worth retrying on the same model
-      } catch (err) {
-        lastStatus = 504;
-        console.error(`Gemini ${model} failed: ${err?.name ?? 'Error'}`);
-        break;
-      }
-    }
+  if (failures.some((f) => f.badKey)) {
+    return fail(502, 'bad_key', 'The scanner key is not working. Ask a grown-up to check it.', tries);
   }
-
-  if (lastStatus === 429) return fail(429, 'quota', 'The scanner needs a pit stop. Try again in a minute.');
-  return fail(502, 'ai_failed', 'The scanner could not figure this one out.');
+  if (failures.some((f) => f.status === 429)) {
+    return fail(429, 'quota', 'The scanner needs a pit stop. Try again in a minute.', tries);
+  }
+  return fail(502, 'ai_failed', 'The scanner could not figure this one out.', tries);
 };

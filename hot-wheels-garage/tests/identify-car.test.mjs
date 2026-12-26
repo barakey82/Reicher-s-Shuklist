@@ -43,11 +43,12 @@ test('falls back to the lite model when the main one is overloaded', async () =>
   expect(modelsCalled()).toEqual(['gemini-helium', 'gemini-3.5-flash-lite']);
 });
 
-test('retries the same model without optional settings after a 400', async () => {
-  gemini.mockImplementationOnce(async () => new Response('unknown field', { status: 400 }));
+test('steps down through simpler settings when a model rejects them', async () => {
+  const reject = async () => new Response('unknown field', { status: 400 });
+  gemini.mockImplementationOnce(reject).mockImplementationOnce(reject);
   expect((await handler(post({ carPhoto: photo }))).status).toBe(200);
-  expect(modelsCalled()).toEqual(['gemini-helium', 'gemini-helium']);
-  expect(JSON.parse(gemini.mock.calls[1][1].body).generationConfig).toEqual({ responseMimeType: 'application/json' });
+  expect(modelsCalled()).toEqual(['gemini-helium', 'gemini-helium', 'gemini-helium']);
+  expect(JSON.parse(gemini.mock.calls[2][1].body).generationConfig).toEqual({ responseMimeType: 'application/json' });
 });
 
 test('stops at once on a bad key', async () => {
@@ -80,4 +81,28 @@ test('slows down a runaway client', async () => {
   for (let i = 0; i < 14; i++) codes.push((await handler(post({ carPhoto: photo }))).status);
   expect(codes.slice(0, 12).every((c) => c === 200)).toBe(true);
   expect(codes.slice(12)).toEqual([429, 429]);
+});
+
+const hang = (_url, { signal }) => new Promise((_ok, no) => signal.addEventListener('abort', () => no(signal.reason)));
+
+test('starts the fallback alongside a slow main model and uses its answer', async () => {
+  vi.useFakeTimers();
+  gemini.mockImplementationOnce(hang);
+  const pending = handler(post({ carPhoto: photo }));
+  await vi.advanceTimersByTimeAsync(7_000);
+  const res = await pending;
+  vi.useRealTimers();
+  expect(res.status).toBe(200);
+  expect(modelsCalled()).toEqual(['gemini-helium', 'gemini-3.5-flash-lite']);
+  expect(gemini.mock.calls[0][1].signal.aborted).toBe(true);
+});
+
+test('gives up before Netlify would cut it off', async () => {
+  vi.useFakeTimers();
+  gemini.mockImplementation(hang);
+  const pending = handler(post({ carPhoto: photo }));
+  await vi.advanceTimersByTimeAsync(25_000);
+  const res = await pending;
+  vi.useRealTimers();
+  expect(res.status).toBe(502);
 });
