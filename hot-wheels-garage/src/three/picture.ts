@@ -31,7 +31,7 @@ function open(): Studio {
   scene.environmentIntensity = 1.15;
   const sun = new THREE.DirectionalLight(0xffffff, 1.8);
   sun.position.set(3, 6, 5);
-  const backdrop = new THREE.MeshBasicMaterial({ map: softDisc(undefined, undefined, 0), transparent: true, opacity: 0.55, depthTest: false, depthWrite: false });
+  const backdrop = new THREE.MeshBasicMaterial({ map: softDisc(undefined, undefined, 0), transparent: true, opacity: 0.55, depthWrite: false });
   const wall = new THREE.Mesh(new THREE.PlaneGeometry(9, 5.4), backdrop);
   wall.renderOrder = -1;
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 3).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: softDisc('rgba(0,0,0,1)', 'rgba(0,0,0,0)', 0.2), transparent: true, opacity: 0.85, depthWrite: false }));

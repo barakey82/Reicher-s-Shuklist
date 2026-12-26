@@ -122,71 +122,71 @@ export function Showreel({ car: given, room, fresh, sound, onSound, onClose }: P
         clip instanceof Blob && <ClipPlayer key={run} video={clip} muted={!sound} onEnded={() => (setPlayClip(false), setScene(END))} onBroken={() => setPlayClip(false)} />
       ) : (
         <>
-        {!flat && (
-          <ErrorBoundary fallback={<Broken onBroken={() => setStage('flat')} />}>
-            <Suspense>
-              <Stage3D car={car} room={room} scene={scene} run={run} onReady={() => setStage((s) => (s === 'loading' ? '3d' : s))} onBroken={() => setStage('flat')} />
-            </Suspense>
-          </ErrorBoundary>
-        )}
-        {waiting ? (
-          <p className="absolute inset-0 grid place-items-center bg-black font-display text-2xl text-muted">Lights, camera…</p>
-        ) : (
-        <div key={run} className="absolute inset-0">
-          {scene === 0 && (
-            <div className="absolute inset-0 [animation:fade-in_.4s]">
-              {/* Whole photo in sharp focus over a blurred copy, so a wide
-                  picture of the car is never cropped on a tall screen */}
-              {flat && (
-                <div className="absolute inset-0 [animation:reel-reveal_4s_both]">
-                  <img src={photo} alt="" className="absolute inset-0 size-full scale-110 object-cover opacity-45 blur-xl" />
-                  <img src={photo} alt="" className="absolute top-[12%] h-[52%] w-full object-contain" />
+          {!flat && (
+            <ErrorBoundary fallback={<Broken onBroken={() => setStage('flat')} />}>
+              <Suspense>
+                <Stage3D car={car} room={room} scene={scene} run={run} onReady={() => setStage((s) => (s === 'loading' ? '3d' : s))} onBroken={() => setStage('flat')} />
+              </Suspense>
+            </ErrorBoundary>
+          )}
+          {waiting ? (
+            <p className="absolute inset-0 grid place-items-center bg-black font-display text-2xl text-muted">Lights, camera…</p>
+          ) : (
+            <div key={run} className="absolute inset-0">
+              {scene === 0 && (
+                <div className="absolute inset-0 [animation:fade-in_.4s]">
+                  {/* Whole photo in sharp focus over a blurred copy, so a wide
+                      picture of the car is never cropped on a tall screen */}
+                  {flat && (
+                    <div className="absolute inset-0 [animation:reel-reveal_4s_both]">
+                      <img src={photo} alt="" className="absolute inset-0 size-full scale-110 object-cover opacity-45 blur-xl" />
+                      <img src={photo} alt="" className="absolute top-[12%] h-[52%] w-full object-contain" />
+                    </div>
+                  )}
+                  <div className="absolute inset-0 bg-[linear-gradient(transparent_55%,#000c_85%)]" />
+                  <Beam side="left" />
+                  <Beam side="right" />
+                  <div className="absolute inset-0 bg-white [animation:reel-flash_.6s_1.75s_both] [animation-fill-mode:forwards] opacity-0" />
+                  <div className="absolute inset-x-0 bottom-[16%] grid justify-items-center gap-4 px-5 text-center">
+                    {fresh && <p className="font-display text-2xl text-sun [animation:reel-rise_.5s_2.5s_both]">New in the garage!</p>}
+                    <h2 className="font-display leading-[.95] break-words [animation:reel-slam_.45s_1.6s_both] [text-shadow:0_4px_0_#000,0_0_40px_var(--glow)]" style={{ fontSize: nameSize }}>
+                      {car.name}
+                    </h2>
+                    <div className="flex items-center gap-4 [animation:reel-rise_.5s_2.2s_both]">
+                      {car.year && <span className="font-display text-4xl [text-shadow:0_2px_12px_#000]">{car.year}</span>}
+                      <span className="text-xl">
+                        <RarityBadge rarity={car.rarity} />
+                      </span>
+                    </div>
+                  </div>
                 </div>
               )}
-              <div className="absolute inset-0 bg-[linear-gradient(transparent_55%,#000c_85%)]" />
-              <Beam side="left" />
-              <Beam side="right" />
-              <div className="absolute inset-0 bg-white [animation:reel-flash_.6s_1.75s_both] [animation-fill-mode:forwards] opacity-0" />
-              <div className="absolute inset-x-0 bottom-[16%] grid justify-items-center gap-4 px-5 text-center">
-                {fresh && <p className="font-display text-2xl text-sun [animation:reel-rise_.5s_2.5s_both]">New in the garage!</p>}
-                <h2 className="font-display leading-[.95] break-words [animation:reel-slam_.45s_1.6s_both] [text-shadow:0_4px_0_#000,0_0_40px_var(--glow)]" style={{ fontSize: nameSize }}>
-                  {car.name}
-                </h2>
-                <div className="flex items-center gap-4 [animation:reel-rise_.5s_2.2s_both]">
-                  {car.year && <span className="font-display text-4xl [text-shadow:0_2px_12px_#000]">{car.year}</span>}
-                  <span className="text-xl">
-                    <RarityBadge rarity={car.rarity} />
-                  </span>
+              {scene === 1 && (
+                <div className="absolute inset-0">
+                  {flat && <img src={photo} alt="" className="absolute inset-y-0 left-0 h-full w-auto max-w-none min-w-full object-cover [animation:reel-kenburns_5.8s_linear_both]" />}
+                  <div className="absolute inset-0 bg-[linear-gradient(transparent_35%,#000d_78%)]" />
+                  <div className="absolute inset-x-0 bottom-[13%] px-6 [animation:reel-drive_.5s_cubic-bezier(.1,.9,.3,1)_both]">
+                    <div className="mx-auto max-w-lg">
+                      <StatBars stats={car.stats} delay={0.6} />
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
+              {scene >= 2 && (
+                <div className="absolute inset-0">
+                  <div className={flat ? 'absolute inset-0 bg-[radial-gradient(ellipse_at_50%_36%,color-mix(in_oklab,var(--glow)_60%,#000),#000_72%)]' : 'absolute inset-0 bg-[linear-gradient(transparent_48%,#000d_74%)]'} />
+                  <Sparks color={glow} />
+                  <div className={`absolute inset-0 grid justify-items-center gap-6 px-6 ${flat ? 'content-center pb-24' : 'content-end pb-[calc(7rem+env(safe-area-inset-bottom))]'}`}>
+                    {flat && <img src={photo} alt={car.name} className="aspect-[4/3] w-full max-w-md rounded-2xl border-4 object-cover [animation:reel-rise_.6s_both]" style={{ borderColor: glow, boxShadow: `0 0 70px ${glow}` }} />}
+                    <div className="grid max-w-md gap-2 text-center [animation:reel-rise_.6s_.35s_both]">
+                      <p className="font-display text-3xl leading-tight">{car.name}</p>
+                      <p className="text-xl leading-snug">{car.funFact || 'One of a kind, and it lives in your garage.'}</p>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
-          {scene === 1 && (
-            <div className="absolute inset-0">
-              {flat && <img src={photo} alt="" className="absolute inset-y-0 left-0 h-full w-auto max-w-none min-w-full object-cover [animation:reel-kenburns_5.8s_linear_both]" />}
-              <div className="absolute inset-0 bg-[linear-gradient(transparent_35%,#000d_78%)]" />
-              <div className="absolute inset-x-0 bottom-[13%] px-6 [animation:reel-drive_.5s_cubic-bezier(.1,.9,.3,1)_both]">
-                <div className="mx-auto max-w-lg">
-                  <StatBars stats={car.stats} delay={0.6} />
-                </div>
-              </div>
-            </div>
-          )}
-          {scene >= 2 && (
-            <div className="absolute inset-0">
-              <div className={flat ? "absolute inset-0 bg-[radial-gradient(ellipse_at_50%_36%,color-mix(in_oklab,var(--glow)_60%,#000),#000_72%)]" : "absolute inset-0 bg-[linear-gradient(transparent_48%,#000d_74%)]"} />
-              <Sparks color={glow} />
-              <div className={`absolute inset-0 grid justify-items-center gap-6 px-6 ${flat ? 'content-center pb-24' : 'content-end pb-[calc(7rem+env(safe-area-inset-bottom))]'}`}>
-                {flat && <img src={photo} alt={car.name} className="aspect-[4/3] w-full max-w-md rounded-2xl border-4 object-cover [animation:reel-rise_.6s_both]" style={{ borderColor: glow, boxShadow: `0 0 70px ${glow}` }} />}
-                <div className="grid max-w-md gap-2 text-center [animation:reel-rise_.6s_.35s_both]">
-                  <p className="font-display text-3xl leading-tight">{car.name}</p>
-                  <p className="text-xl leading-snug">{car.funFact || 'One of a kind, and it lives in your garage.'}</p>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-        )}
         </>
       )}
 

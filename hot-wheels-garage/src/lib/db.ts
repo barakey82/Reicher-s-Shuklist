@@ -16,6 +16,7 @@ interface StoredCar extends CarDetails {
   photoKind?: Car['photoKind'];
   // Missing on cars saved by the first version of the app
   picture?: StoredFile | null;
+  pictureOf?: string;
   model?: ModelState | null;
   hasVideo: boolean;
   isStarter: boolean;
@@ -96,15 +97,12 @@ export async function editCar(car: Car) {
   const row = await toStored(car);
   const tx = (await db()).transaction('cars', 'readwrite');
   const now = await tx.store.get(car.id);
-  // The studio picture shows the toy car's colours and shape, so a new one is
-  // taken after an edit unless a real model is what is in the picture.
-  const picture = now?.model?.status === 'ready' ? now.picture : null;
-  void tx.store.put({ ...row, model: now?.model ?? null, picture });
+  void tx.store.put({ ...row, model: now?.model ?? null, picture: now?.picture ?? null, pictureOf: now?.pictureOf });
   await tx.done;
 }
 
 /** Changes some fields of a saved car, leaving the rest as they are right now. */
-export async function patchCar(id: string, patch: Partial<Pick<Car, 'picture' | 'model' | 'updatedAt'>>, model?: Blob) {
+export async function patchCar(id: string, patch: Partial<Pick<Car, 'picture' | 'pictureOf' | 'model' | 'updatedAt'>>, model?: Blob) {
   const { picture, ...rest } = patch;
   const packed = picture === undefined ? {} : { picture: picture && (await pack(picture)) };
   const file = model && (await pack(model));

@@ -76,7 +76,7 @@ function RealModel({ car }: { car: Car }) {
     return (
       <div className="mt-2 grid grid-cols-2 gap-2">
         {model.message && <p className="col-span-2 rounded-xl bg-raised p-3">{model.message}</p>}
-        <button className="btn btn-quiet" onClick={() => void saveCarPatch(car.id, { model: { ...model, flip: !model.flip }, picture: null }).catch(console.error)}>
+        <button className="btn btn-quiet" onClick={() => void saveCarPatch(car.id, { model: { ...model, flip: !model.flip } }).catch(console.error)}>
           <Icon name="turn" size={20} /> Turn it round
         </button>
         {on && canBuild(car) && <ConfirmButton label={<><Icon name="cube" size={20} /> Build again</>} confirmLabel="Uses credit. Sure?" onConfirm={() => void startBuild(car).catch(console.error)} />}

@@ -113,8 +113,7 @@ export function Settings({ prefs, cars, starters, onPrefs, onRemoveStarters, onI
               e.target.value = '';
               if (!file) return;
               void run(async () => {
-                const r = await importBackup(file);
-                await onImported();
+                const r = await importBackup(file).finally(onImported);
                 setNote([`${plural(r.added)} added`, r.updated && `${plural(r.updated)} updated`, r.skipped && `${plural(r.skipped)} could not be read`].filter(Boolean).join(', ') + '.');
               });
             }}

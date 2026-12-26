@@ -11,7 +11,7 @@ import { configureAudio, unlockAudio } from './lib/audio';
 import { checkBuilder, connectBuilder, resumeBuilds, saveCarPatch, startBuild } from './lib/builder';
 import { DEFAULT_PREFS, editCar, keepStorage, loadCars, loadPrefs, putCar, removeCars, savePrefs, seedOnce } from './lib/db';
 import { makeStarterCars } from './lib/starters';
-import type { Car, Prefs } from './lib/types';
+import { lookOf, type Car, type Prefs } from './lib/types';
 
 const Race = lazy(() => import('./components/Race'));
 
@@ -65,7 +65,7 @@ export default function App() {
   }, []);
 
   const saveCar = async (car: Car, isNew: boolean) => {
-    await (isNew ? putCar(car) : editCar(car));
+    await (isNew ? putCar({ ...car, ...(await firstPicture(car)) }) : editCar(car));
     void keepStorage();
     await reload();
   };
@@ -84,17 +84,17 @@ export default function App() {
   const racing = screen?.kind === 'race' ? find(screen.id) : null;
   const covered = screen !== null || settings;
 
-  // Take a studio picture of each 3D car that has none yet, one at a time
+  // Take a studio picture of each car that looks different in 3D now, one at a time
   const noPictures = useRef(false);
   useEffect(() => {
-    const car = cars?.find((c) => !c.picture);
+    const car = cars?.find((c) => !c.picture || c.pictureOf !== lookOf(c));
     if (!car || covered || noPictures.current) return;
     let stale = false;
     const t = setTimeout(async () => {
       try {
         const { renderPicture } = await import('./three/picture');
         const picture = stale ? null : await renderPicture(car);
-        if (picture && !stale) await saveCarPatch(car.id, { picture });
+        if (picture && !stale) await saveCarPatch(car.id, { picture, pictureOf: lookOf(car) });
       } catch (err) {
         console.warn('No studio pictures on this phone', err);
         noPictures.current = true;
@@ -189,6 +189,17 @@ export default function App() {
       )}
     </div>
   );
+}
+
+/** So the raw photo never shows up, not even for a moment. */
+async function firstPicture(car: Car): Promise<Pick<Car, 'picture' | 'pictureOf'>> {
+  try {
+    const { renderPicture } = await import('./three/picture');
+    const picture = await Promise.race([renderPicture(car), new Promise<null>((done) => setTimeout(done, 4000, null))]);
+    return { picture, pictureOf: lookOf(car) };
+  } catch {
+    return { picture: null };
+  }
 }
 
 function NoRace({ onClose }: { onClose: () => void }) {

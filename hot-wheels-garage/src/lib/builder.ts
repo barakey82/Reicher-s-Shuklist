@@ -18,7 +18,7 @@ class BuildError extends Error {
   }
 }
 
-type Patch = Partial<Pick<Car, 'picture' | 'model'>>;
+type Patch = Partial<Pick<Car, 'picture' | 'pictureOf' | 'model'>>;
 let publish: (id: string, patch: Patch) => void = () => {};
 
 const listeners = new Set<() => void>();
@@ -129,8 +129,7 @@ async function build(car: Car, state: ModelState) {
   }
   if (!(await finished(car.id, now.task!, 25, 95, now.at))) throw new BuildError('failed', 'The 3D model did not work out. A clear side photo helps.');
   const model = await download(now.task!);
-  // A new studio picture is taken as soon as there is none
-  await saveCarPatch(car.id, { model: { status: 'ready', at: Date.now() }, picture: null }, model);
+  await saveCarPatch(car.id, { model: { status: 'ready', at: Date.now() } }, model);
 }
 
 const queue: (() => Promise<void>)[] = [];

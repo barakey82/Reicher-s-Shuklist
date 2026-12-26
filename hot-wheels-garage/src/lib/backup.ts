@@ -21,7 +21,7 @@ export async function createBackup(include: { videos: boolean; models: boolean }
     const video = include.videos && car.hasVideo ? await getVideo(car.id) : null;
     const model = include.models && car.model?.status === 'ready' ? await getModel(car.id) : null;
     // The studio picture is left out: it is taken again after an import
-    const { photo, basePhoto, picture: _picture, model: state, hasVideo: _omit, ...rest } = car;
+    const { photo, basePhoto, picture: _picture, pictureOf: _of, model: state, hasVideo: _omit, ...rest } = car;
     const row = {
       ...rest,
       photo: await toJson(photo),
@@ -61,11 +61,12 @@ async function* readCars(file: File): AsyncGenerator<any> {
     if (head.version !== 1) throw new Error('That backup was made by a newer version of the app.');
     return head.cars;
   };
-  const parse = (text: string) => {
+  const broken = 'That backup is not complete. The cars before the break were added.';
+  const parse = (text: string, message = 'That file is not a garage backup.') => {
     try {
       return JSON.parse(text);
     } catch {
-      throw new Error('That file is not a garage backup.');
+      throw new Error(message);
     }
   };
   let first = true;
@@ -80,9 +81,9 @@ async function* readCars(file: File): AsyncGenerator<any> {
       }
       check(parse(`${line}]}`));
     } else if (line === ']}') ended = true;
-    else if (line) yield parse(line.replace(/,$/, ''));
+    else if (line) yield parse(line.replace(/,$/, ''), broken);
   }
-  if (!ended) throw new Error('That backup is not complete. The cars before the break were added.');
+  if (!ended) throw new Error(broken);
 }
 
 function readFile(value: any, kind: 'image' | 'video' | 'model'): Blob | null {
@@ -127,7 +128,8 @@ export async function importBackup(file: File): Promise<{ added: number; updated
       photo,
       basePhoto: readFile(row.basePhoto, 'image'),
       photoKind: ['car', 'base', 'drawn'].includes(row.photoKind) ? row.photoKind : undefined,
-      picture: null,
+      picture: old?.picture ?? null,
+      pictureOf: old?.pictureOf,
       model: old?.model ?? null,
       hasVideo: old?.hasVideo ?? false,
       isStarter: row.isStarter === true,

@@ -143,6 +143,7 @@ export class LoopEngine {
     this.reelScene = scene;
     this.cut = true;
     this.clock = 0;
+    this.aside = true;
     if (scene === 1) {
       const racer = newRacer(seated(this.circuit));
       racer.v = 15;
@@ -444,10 +445,11 @@ export class LoopEngine {
 
   /** Behind the car on the straights, out to the side for the loop. */
   private chase({ racer, body }: Entry, dt: number) {
+    const race = this.kind === 'race';
     const { circuit, loopCentre: c } = this;
     const here = circuit.wrap(racer.s);
     const { loopIn, loopOut } = circuit.marks;
-    const aside = racer.fallen > 0 || (here > loopIn - 5 && here < loopOut + 7);
+    const aside = racer.fallen > 0 || (race && here > loopIn - 5 && here < loopOut + 7);
     if (this.aside && !aside) this.cut = true; // gliding back would fly through the loop
     this.aside = aside;
     if (aside) {
@@ -478,7 +480,8 @@ export class LoopEngine {
       this.pose(star, dt);
       star.body.visible = true;
       const p = star.body.position;
-      if (star.racer.s < loopIn - 10) {
+      if (star.racer.s > loopOut + 4) this.chase(star, dt); // and off into the corner
+      else if (star.racer.s < loopIn - 10) {
         // Low beside the track as it comes past
         this.aim(new THREE.Vector3(c.x - 12, 1.15, c.z + 5.2), p.clone().add(new THREE.Vector3(0, -0.4, 0)), 14, dt);
       } else {

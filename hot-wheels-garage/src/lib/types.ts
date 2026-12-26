@@ -32,6 +32,8 @@ export interface Car extends CarDetails {
   photoKind?: 'car' | 'base' | 'drawn';
   /** Studio picture of the 3D car, shown everywhere instead of the raw photo. */
   picture: Blob | null;
+  /** The look (see lookOf) the picture was taken of; when it differs, a new one is taken. */
+  pictureOf?: string;
   /** The real 3D model, made from the photo by the 3D service. */
   model: ModelState | null;
   hasVideo: boolean;
@@ -53,6 +55,10 @@ export interface ModelState {
   before?: { at: number; flip?: boolean };
   at: number;
 }
+
+/** Everything that decides what a car looks like in 3D. */
+export const lookOf = (car: Pick<Car, 'bodyType' | 'colorHex' | 'accentHex' | 'model'>) =>
+  car.model?.status === 'ready' ? `model ${car.model.at} ${car.model.flip ?? false}` : `toy ${car.bodyType} ${car.colorHex} ${car.accentHex}`;
 
 export type RoomStyle = 'led' | 'arches' | 'flow';
 
