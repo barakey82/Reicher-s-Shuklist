@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "Hot Wheels Virtual Garage & Showreel",
+  "short_name": "My Garage",
+  "description": "Scan your die-cast cars, park them in a neon 3D showroom and watch their showreel.",
+  "lang": "en",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090c13",
+  "theme_color": "#090c13",
+  "categories": ["entertainment", "kids"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

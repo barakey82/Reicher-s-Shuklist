@@ -1,0 +1,258 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-asphalt: #090c13;
+  --color-panel: #131926;
+  --color-raised: #1c2435;
+  --color-line: #2c3750;
+  --color-ink: #f2f5fb;
+  --color-muted: #a3aec5;
+  --color-track: #ff6a13;
+  --color-track-lit: #ff9a4d;
+  --color-track-dark: #c94a05;
+  --color-sky: #5b9dff;
+  --color-sun: #ffcf33;
+  --color-danger: #ff6b6b;
+  --font-display: 'Racing Sans One', 'Arial Narrow', sans-serif;
+  --font-sans: 'Barlow Semi Condensed', system-ui, sans-serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    background: var(--color-asphalt);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 17px;
+    font-weight: 500;
+    overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+  }
+  button,
+  label,
+  nav {
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-sun);
+    outline-offset: 2px;
+  }
+}
+
+/* Buttons and bars are cut from the same orange track as the showroom loop:
+   a lit lip on top, a shaded lip below. */
+@utility track-slab {
+  background: var(--color-track);
+  color: #1d0c00;
+  box-shadow:
+    inset 0 4px 0 var(--color-track-lit),
+    inset 0 -4px 0 var(--color-track-dark);
+}
+
+@utility btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 52px;
+  padding: 0.6rem 1.1rem;
+  border-radius: 12px;
+  font-weight: 700;
+  font-size: 1.06rem;
+  line-height: 1.15;
+  text-align: center;
+  transition: transform 0.1s;
+  &:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  &:disabled {
+    opacity: 0.5;
+  }
+}
+
+@utility btn-quiet {
+  background: var(--color-raised);
+  border: 1px solid var(--color-line);
+}
+
+@utility field {
+  width: 100%;
+  min-height: 50px;
+  padding: 0.5rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid var(--color-line);
+  background: var(--color-asphalt);
+  color: var(--color-ink);
+  font-size: 1.06rem; /* 16px+ stops iOS zooming in on focus */
+}
+
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@utility px-safe {
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
+}
+
+input[type='range'].slider {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 34px;
+  background: transparent;
+}
+.slider::-webkit-slider-runnable-track {
+  height: 14px;
+  border-radius: 7px;
+  background: linear-gradient(90deg, var(--color-track) var(--fill), var(--color-line) var(--fill));
+}
+.slider::-moz-range-track {
+  height: 14px;
+  border-radius: 7px;
+  background: linear-gradient(90deg, var(--color-track) var(--fill), var(--color-line) var(--fill));
+}
+.slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 30px;
+  height: 30px;
+  margin-top: -8px;
+  border-radius: 50%;
+  background: var(--color-ink);
+  border: 5px solid var(--color-track-dark);
+}
+.slider::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--color-ink);
+  border: 5px solid var(--color-track-dark);
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes scan-line {
+  0%,
+  100% {
+    top: 2%;
+  }
+  50% {
+    top: 96%;
+  }
+}
+
+/* ---- Showreel ---- */
+@keyframes reel-beam {
+  0% {
+    transform: rotate(var(--from));
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  45%,
+  100% {
+    transform: rotate(var(--to));
+    opacity: 1;
+  }
+}
+@keyframes reel-reveal {
+  0%,
+  28% {
+    filter: brightness(0.04) saturate(0);
+    transform: scale(1.16);
+  }
+  40% {
+    filter: brightness(1.7) saturate(1.2);
+  }
+  52%,
+  100% {
+    filter: none;
+    transform: scale(1);
+  }
+}
+@keyframes reel-slam {
+  0% {
+    transform: scale(3.4) rotate(-7deg);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(0.94) rotate(-3deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(-3deg);
+  }
+}
+@keyframes reel-flash {
+  0% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes reel-kenburns {
+  from {
+    transform: translateX(0) scale(1.05);
+  }
+  to {
+    /* Slides a wide photo from its left edge to its right edge */
+    transform: translateX(calc(100vw - 100%)) scale(1.18);
+  }
+}
+@keyframes reel-rise {
+  from {
+    transform: translateY(36px);
+    opacity: 0;
+  }
+}
+@keyframes reel-drive {
+  from {
+    transform: translateX(110%) skewX(-12deg);
+  }
+}
+@keyframes reel-fill {
+  from {
+    width: 0;
+  }
+}
+@keyframes reel-progress {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    transition-duration: 0.01ms !important;
+  }
+  .keep-timing {
+    animation-duration: var(--scene) !important;
+  }
+}
